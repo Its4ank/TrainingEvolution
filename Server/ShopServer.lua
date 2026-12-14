@@ -4,9 +4,12 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local ServerScriptService = game:GetService("ServerScriptService")
 local MarketplaceService = game:GetService("MarketplaceService")
+local PolicyService = game:GetService("PolicyService")
 
 --// Modules
 local ShopModule = require(ReplicatedStorage.Modules.ShopModule)
+local EggModule = require(ReplicatedStorage.Modules.EggModule)
+
 local BoostModule = require(ServerScriptService.Modules.BoostModule)
 local BetaPurchaseTracker = require(ServerScriptService.Modules.BetaPurchaseTracker)
 
@@ -19,12 +22,66 @@ local usePotionEvent = shopEvent:WaitForChild("UsePotionEvent")
 local equipPassEvent = shopEvent:WaitForChild("EquipPassEvent")
 local automaticModeFunction = shopEvent:WaitForChild("AutomaticModeFunction")
 
+local eggEvent = ReplicatedStorage:WaitForChild("EggEvent")
+local donateEggPurchaseFunction = eggEvent:WaitForChild("DonateEggPurchaseFunction")
+local donateEggReceiptEvent = eggEvent:WaitForChild("DonateEggReceiptEvent")
+
 local dataLoadedEvent = ReplicatedStorage:WaitForChild("TrainerEvent"):WaitForChild("PlayerDataLoadedEvent")
 local grantPotionPurchase = ServerScriptService:WaitForChild("GrantPotionPurchaseFunction")
 local grantPassPurchase = ServerScriptService:WaitForChild("GrantPassPurchaseFunction")
 local grantSRPotionPurchase = ServerScriptService:WaitForChild("GrantSRPotionPurchaseFunction")
+local grantDonateEggPurchase = ServerScriptService:WaitForChild("GrantDonateEggPurchaseFunction")
 
 local busy = {}
+
+--// Paid random items policy
+local function checkDonateEggPolicy(player)
+	local cached =
+		player:GetAttribute("DonateEggPolicyAllowed")
+
+	if cached ~= nil then
+		return cached == true
+	end
+
+	local success, policy = pcall(function()
+
+		return PolicyService:GetPolicyInfoForPlayerAsync(player)
+	end)
+
+	if not success or type(policy) ~= "table" then
+
+		warn(
+			"Donate Egg policy request failed:",
+			player.Name,
+			policy
+		)
+
+		return false
+	end
+
+	local allowed =
+		policy.ArePaidRandomItemsRestricted == false
+
+	if player.Parent == Players then
+
+		player:SetAttribute(
+			"DonateEggPolicyAllowed",
+			allowed
+		)
+	end
+
+	return allowed
+end
+
+Players.PlayerAdded:Connect(function(player)
+
+	task.spawn(checkDonateEggPolicy, player)
+end)
+
+for _, player in ipairs(Players:GetPlayers()) do
+
+	task.spawn(checkDonateEggPolicy, player)
+end
 
 local function report(player, itemId, success, code)
 	if player.Parent == Players then
@@ -492,30 +549,278 @@ for potionId, potionData in pairs(ShopModule.Potions) do
 	end
 end
 
+--// Donate Egg products
+local productToDonateAmount = {}
+
+local donateEggConfig = EggModule.GetEggConfig("EggDonate")
+
+for amount, productId in pairs(donateEggConfig.Products) do
+	if typeof(productId) == "number" and productId > 0 then
+
+		assert(
+			productToPotion[productId] == nil,
+			"Donate Egg Product ID conflicts with potion"
+		)
+
+		assert(
+			productToDonateAmount[productId] == nil,
+			"Duplicate Donate Egg Product ID"
+		)
+
+		productToDonateAmount[productId] = amount
+	end
+end
+
+--// Donate Egg zone
+
+local donateEggZone = workspace
+	:WaitForChild("PetStoneAgeEggFolder")
+	:WaitForChild("DonatEgg")
+	:WaitForChild("DonatEggZone")
+
+local lastDonatePrompt = {}
+
+local function isInDonateEggZone(player)
+
+	local character = player.Character
+
+	local root =
+		character and character:FindFirstChild("HumanoidRootPart")
+
+	if not root then
+		return false
+	end
+
+	local cf
+	local size
+
+	if donateEggZone:IsA("BasePart") then
+
+		cf = donateEggZone.CFrame
+		size = donateEggZone.Size
+
+	elseif donateEggZone:IsA("Model") then
+
+		cf, size = donateEggZone:GetBoundingBox()
+
+	else
+		return false
+	end
+
+	local position =
+		cf:PointToObjectSpace(root.Position)
+
+	local half = size * 0.5
+
+	return math.abs(position.X) <= half.X
+		and math.abs(position.Y) <= half.Y
+		and math.abs(position.Z) <= half.Z
+end
+
+
+donateEggPurchaseFunction.OnServerInvoke = function(player, amount)
+	if amount ~= 1 and amount ~= 2 and amount ~= 3 then
+		return false, "INVALID_AMOUNT"
+	end
+
+	if player:GetAttribute("DataReady") ~= true then
+		return false, "DATA_NOT_READY"
+	end
+
+	if not checkDonateEggPolicy(player) then
+		return false, "POLICY_RESTRICTED"
+	end
+
+	if not isInDonateEggZone(player) then
+		return false, "NOT_IN_EGG_ZONE"
+	end
+
+	local eggConfig = EggModule.GetEggConfig("EggDonate")
+
+	if not eggConfig then
+		return false, "EGG_NOT_FOUND"
+	end
+
+	local productId = eggConfig.Products[amount]
+
+	if typeof(productId) ~= "number" or productId <= 0 then
+		return false, "PRODUCT_NOT_CONFIGURED"
+	end
+
+	--// Anti-spam
+
+	local now = os.clock()
+
+	if now - (lastDonatePrompt[player] or -math.huge) < 1.5 then
+		return false, "PLEASE_WAIT"
+	end
+
+	lastDonatePrompt[player] = now
+
+	--// Open official Roblox purchase prompt
+
+	local success, err = pcall(function()
+
+		MarketplaceService:PromptProductPurchase(
+			player,
+			productId
+		)
+	end)
+
+	if not success then
+
+		warn(
+			"Donate Egg purchase prompt failed:",
+			player.Name,
+			err
+		)
+
+		return false, "PROMPT_FAILED"
+	end
+
+	return true, "PROMPT_OPENED"
+end
+
+Players.PlayerRemoving:Connect(function(player)
+	lastDonatePrompt[player] = nil
+end)
+
+--// Developer Products Receipt Handler
 MarketplaceService.ProcessReceipt = function(receipt)
-	local player = Players:GetPlayerByUserId(receipt.PlayerId)
-	if not player or player:GetAttribute("DataReady") ~= true then
+	local player =
+		Players:GetPlayerByUserId(receipt.PlayerId)
+
+	if not player
+		or player:GetAttribute("DataReady") ~= true then
+
 		return Enum.ProductPurchaseDecision.NotProcessedYet
 	end
-	
-	local product = productToPotion[receipt.ProductId]
-	if not product then
-		warn("Unknown developer product:", receipt.ProductId, receipt.PurchaseId)
-		return Enum.ProductPurchaseDecision.NotProcessedYet 
-	end
-	
-	local ok, granted, reason = pcall(grantPotionPurchase.Invoke, grantPotionPurchase, player, tostring(receipt.PurchaseId), product.PotionId, product.Amount)
-	if not ok or not granted then
-		warn("Potion receipt grant failed:", player.Name, receipt.PurchaseId, ok and reason or granted)
-		return Enum.ProductPurchaseDecision.NotProcessedYet
-	end
-	
-	if reason == "PURCHASE_GRANTED" then
-		local tracked, trackingResult = pcall(BetaPurchaseTracker.addPurchase, player, "Potions", product.PotionId, product.Amount)
-		if not tracked or trackingResult ~= true then
-			warn("Potion tracker failed:", player.Name, receipt.PurchaseId)
+
+	--// DONATE EGG PURCHASES
+
+	local donateAmount =
+		productToDonateAmount[receipt.ProductId]
+
+	if donateAmount then
+
+		if not checkDonateEggPolicy(player) then
+
+			warn(
+				"Donate Egg receipt blocked by policy:",
+				player.Name,
+				receipt.PurchaseId
+			)
+
+			return Enum.ProductPurchaseDecision.NotProcessedYet
 		end
+
+		local ok, granted, reason, results = pcall(
+			grantDonateEggPurchase.Invoke,
+			grantDonateEggPurchase,
+			player,
+			tostring(receipt.PurchaseId),
+			donateAmount
+		)
+
+		if not ok or not granted then
+
+			warn(
+				"DONATE EGG RECEIPT FAILED:",
+				player.Name,
+				receipt.PurchaseId,
+				ok and reason or granted
+			)
+
+			return Enum.ProductPurchaseDecision.NotProcessedYet
+		end
+
+		--// Notify client only after a new successful grant
+
+		if reason == "PURCHASE_GRANTED" then
+
+			donateEggReceiptEvent:FireClient(player, {
+				EggName = "EggDonate",
+				Amount = donateAmount,
+				Results = results,
+				PurchaseId = tostring(receipt.PurchaseId),
+			})
+
+			print(
+				"[DONATE EGG PURCHASE]",
+				player.Name,
+				"received",
+				donateAmount,
+				"pets"
+			)
+		end
+
+		return Enum.ProductPurchaseDecision.PurchaseGranted
 	end
-	report(player, product.PotionId, true, "PURCHASE_GRANTED")
-	return Enum.ProductPurchaseDecision.PurchaseGranted
+
+	--// EXISTING POTION PURCHASES
+
+	local product = productToPotion[receipt.ProductId]
+
+	if product then
+
+		local ok, granted, reason = pcall(
+			grantPotionPurchase.Invoke,
+			grantPotionPurchase,
+			player,
+			tostring(receipt.PurchaseId),
+			product.PotionId,
+			product.Amount
+		)
+
+		if not ok or not granted then
+
+			warn(
+				"Potion receipt grant failed:",
+				player.Name,
+				receipt.PurchaseId,
+				ok and reason or granted
+			)
+
+			return Enum.ProductPurchaseDecision.NotProcessedYet
+		end
+
+		if reason == "PURCHASE_GRANTED" then
+
+			local tracked, trackingResult = pcall(
+				BetaPurchaseTracker.addPurchase,
+				player,
+				"Potions",
+				product.PotionId,
+				product.Amount
+			)
+
+			if not tracked or trackingResult ~= true then
+
+				warn(
+					"Potion tracker failed:",
+					player.Name,
+					receipt.PurchaseId
+				)
+			end
+		end
+
+		report(
+			player,
+			product.PotionId,
+			true,
+			"PURCHASE_GRANTED"
+		)
+
+		return Enum.ProductPurchaseDecision.PurchaseGranted
+	end
+
+	--// UNKNOWN PRODUCT
+
+	warn(
+		"Unknown developer product:",
+		receipt.ProductId,
+		receipt.PurchaseId
+	)
+
+	return Enum.ProductPurchaseDecision.NotProcessedYet
 end
