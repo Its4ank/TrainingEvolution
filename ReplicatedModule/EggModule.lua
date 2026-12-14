@@ -30,6 +30,13 @@ EggModule.EggAnimationImages = {
 		Stage3 = "rbxassetid://87304437246720",
 		Stage4 = "rbxassetid://114008009982153",
 	},
+	
+	EggDonate = {
+		Stage1 = "rbxassetid://103929651079511",
+		Stage2 = "rbxassetid://72573151861361",
+		Stage3 = "rbxassetid://106930012752089",
+		Stage4 = "rbxassetid://134617945960840",
+	},
 }
 
 --// Eggs
@@ -49,6 +56,45 @@ EggModule.Eggs = {
 			{PetName = "Boar", Chance = 20, ButtonName = "EggRareBut",},
 			{PetName = "Deer", Chance = 15, ButtonName = "EggEpicBut",},
 			{PetName = "Wolf", Chance = 5, ButtonName = "EggLegendaryBut",},
+		},
+	},
+	
+	--// DONATE EGG
+
+	EggDonate = {
+		Name = "EggDonate",
+
+		Currency = "Robux",
+
+		IsDonateEgg = true,
+
+		AllowAutoHatch = false,
+		AllowAutoDelete = false,
+		AllowGlobalAutoDelete = false,
+
+		UseLuck = false,
+
+		--// Robux prices
+		Prices = {
+			[1] = 30,
+			[2] = 60,
+			[3] = 90,
+		},
+
+		--// Developer Product IDs
+		Products = {
+			[1] = 3745243720,
+			[2] = 3745243982,
+			[3] = 3745244171,
+		},
+
+		--// Pets
+		Pets = {
+			{PetName = "BabyMammoth", Chance = 45, ButtonName = "EggCommonBut",},
+			{PetName = "Sabertooth", Chance = 30, ButtonName = "EggUncommonBut",},
+			{PetName = "SmallRaptor", Chance = 15, ButtonName = "EggRareBut",},
+			{PetName = "Triceratops", Chance = 9, ButtonName = "EggEpicBut",},
+			{PetName = "TRex", Chance = 1, ButtonName = "EggLegendaryBut",},
 		},
 	},
 }
