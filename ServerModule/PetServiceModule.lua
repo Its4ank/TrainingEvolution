@@ -61,7 +61,7 @@ function PetServiceModule.IsStorageFull(player)
 end
 
 
-function PetServiceModule.CreatePet(player, petName, pattern, tier)
+function PetServiceModule.CreatePet(player, petName, pattern, tier, bypassStorage)
 	if not player or not player:IsA("Player") then return nil, "InvalidPlayer" end
 	
 	if player:GetAttribute("DataReady") ~= true then return nil, "DataNotReady" end
@@ -69,7 +69,9 @@ function PetServiceModule.CreatePet(player, petName, pattern, tier)
 	local petConfig = PetModule.GetPetConfig(petName)
 	if not petConfig then return nil, "UncknownPet" end
 	
-	if PetServiceModule.IsStorageFull(player) then return nil, "StorageFull" end
+	if not bypassStorage and PetServiceModule.IsStorageFull(player) then
+		return nil, "StorageFull"
+	end
 	
 	pattern = math.clamp(
 		math.floor(tonumber(pattern) or PetModule.MIN_PATTERN),
