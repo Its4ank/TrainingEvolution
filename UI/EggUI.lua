@@ -1,10 +1,11 @@
---// EggUI v1.3
+--// EggUI v1.4
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 local RunService = game:GetService("RunService")
+local MarketplaceService = game:GetService("MarketplaceService")
 
 local player = Players.LocalPlayer
 
@@ -14,6 +15,7 @@ local PetModule = require(ReplicatedStorage.Modules.PetModule)
 local FormatModule = require(ReplicatedStorage.Modules.FormatModule)
 local MenuManager = require(ReplicatedStorage.Modules.MenuManager)
 local ShopModule = require(ReplicatedStorage.Modules.ShopModule)
+local DonateEggEffects = require(ReplicatedStorage.Modules.DonateEggEffects)
 
 --// Root
 local raceGui = script.Parent
@@ -42,11 +44,36 @@ local petStoneAgeEggFolder = workspace:WaitForChild("PetStoneAgeEggFolder")
 local egg1World = petStoneAgeEggFolder:WaitForChild("Egg1")
 local egg1Zone = egg1World:WaitForChild("Egg1Zone")
 
+local donateEggWorld = petStoneAgeEggFolder:WaitForChild("DonatEgg")
+
+local donateEggZone = donateEggWorld:WaitForChild("DonatEggZone")
+
 local insideEggZone = false
 
 local hatchHostSingle = eggFolder:WaitForChild("EggHatchHost")
 local hatchHostDuo = eggFolder:WaitForChild("EggHatchHostDuo")
 local hatchHostTrio = eggFolder:WaitForChild("EggHatchHostTrio")
+
+--// Donate hatch hosts
+local donatHatchSingle = eggFolder:WaitForChild("DonatEggHatchHost")
+local donatHatchDuo = eggFolder:WaitForChild("DonatEggHatchHostDuo")
+local donatHatchTrio = eggFolder:WaitForChild("DonatEggHatchHostTrio")
+
+local allHatchHosts = {
+	hatchHostSingle,
+	hatchHostDuo,
+	hatchHostTrio,
+
+	donatHatchSingle,
+	donatHatchDuo,
+	donatHatchTrio,
+}
+
+local function hideAllHatchHosts()
+	for _, host in ipairs(allHatchHosts) do
+		host.Visible = false
+	end
+end
 
 local eggWarning = eggFolder:WaitForChild("EggWarning")
 
@@ -59,6 +86,9 @@ local specificAutoDeleteEvent = eggEvent:WaitForChild("SpecificAutoDeleteEvent")
 local globalAutoDeleteEvent = eggEvent:WaitForChild("GlobalAutoDeleteEvent")
 local eggDataChangedEvent = eggEvent:WaitForChild("EggDataChangedEvent")
 local eggWarningEvent = eggEvent:WaitForChild("EggWarningEvent")
+local donateEggPurchaseFunction = eggEvent:WaitForChild("DonateEggPurchaseFunction")
+local donateEggReceiptEvent = eggEvent:WaitForChild("DonateEggReceiptEvent")
+
 local automaticModeFunction = ReplicatedStorage:WaitForChild("ShopEvent"):WaitForChild("AutomaticModeFunction")
 
 --// Current egg
@@ -68,6 +98,9 @@ local currentState = nil
 local uiBusy = false
 local autoHatching = false
 local autoStopRequested = false
+
+local donatePurchaseBusy = false
+local donatePrices = {}
 
 local currentHatchHost = nil
 local currentResults = nil
@@ -145,24 +178,56 @@ end
 --// Auto Stop Button State
 local function updateAutoStopButtonState(isEnabled)
 	local state = isEnabled and "Select" or "Default"
-	
+
 	eggAutoStopLabel.Text = isEnabled and "On Auto" or "Off Auto"
-	
+
 	setImage(autoStopOpenButton, AUTO_STOP_BUTTON_IMAGES[state])
 end
 
 autoStopOpenButton.Visible = false
 updateAutoStopButtonState(false)
 
-local function isInsideZone(rootPart, zoneModel)
-	if not rootPart or not zoneModel then return false end 
-	
-	local zoneCFrame, zoneSize = zoneModel:GetBoundingBox()
-	
-	local localPosition = zoneCFrame:PointToObjectSpace(rootPart.Position)
-	local halfSize = zoneSize * 0.5
-	
-	return math.abs(localPosition.X) <= halfSize.X and math.abs(localPosition.Y) <= halfSize.Y and math.abs(localPosition.Z) <= halfSize.Z
+local function isInsideZone(rootPart, zone)
+	if not rootPart or not zone then
+		return false
+	end
+
+	local cf
+	local size
+
+	if zone:IsA("BasePart") then
+
+		cf = zone.CFrame
+		size = zone.Size
+
+	elseif zone:IsA("Model") then
+
+		cf, size = zone:GetBoundingBox()
+
+	else
+		return false
+	end
+
+	local position =
+		cf:PointToObjectSpace(rootPart.Position)
+
+	local half = size * 0.5
+
+	return math.abs(position.X) <= half.X
+		and math.abs(position.Y) <= half.Y
+		and math.abs(position.Z) <= half.Z
+end
+
+local function getEggAtPosition(rootPart)
+	if isInsideZone(rootPart, egg1Zone) then
+		return "Egg1"
+	end
+
+	if isInsideZone(rootPart, donateEggZone) then
+		return "EggDonate"
+	end
+
+	return nil
 end
 
 --// Viewport helpers
@@ -182,21 +247,21 @@ local function findPetModel(petName)
 
 	local modelName = config.ModelName or petName
 	local modelFolder = config.ModelFolder or "Egg1"
-	
+
 	local previewRoot = ReplicatedStorage:FindFirstChild("PetPreviewModels")
 	local eraFolder = previewRoot and previewRoot:FindFirstChild("StoneAge1")
 	local categoryFolder = eraFolder and eraFolder:FindFirstChild(modelFolder)
-	
+
 	if not categoryFolder then
 		warn("EGG UI: Model folder not found:", modelFolder)
 		return nil
 	end
-	
+
 	local model = categoryFolder:FindFirstChild(modelName)
 	if not model then
 		warn("EGG UI: Model not found:", modelFolder, modelName)
 	end
-	
+
 	return model
 end
 
@@ -230,35 +295,35 @@ local function setupViewport(viewport, petName)
 	local camera = Instance.new("Camera")
 	camera.Name = "PetCamera"
 	camera.Parent = viewport 
-	
+
 	local zoomMultiplier = 3
 	camera.FieldOfView = math.deg(2 * math.atan(math.tan(math.rad(camera.FieldOfView / 2)) / zoomMultiplier))
 
 	viewport.CurrentCamera = camera
-	
+
 	local boundingCFrame
 	local boundingSize
-	
+
 	if clone:IsA("Model") then 
 		boundingCFrame, boundingSize = clone:GetBoundingBox()
-		
+
 		local pivot = clone:GetPivot()
 		local relativePivot = boundingCFrame:ToObjectSpace(pivot)
-		
-		clone:PivotTo(CFrame.new(0, math.rad(180), 0) * relativePivot)
+
+		clone:PivotTo(CFrame.Angles(0, math.rad(180), 0) * relativePivot)
 	elseif clone:IsA("BasePart") then
 		boundingCFrame = clone.CFrame
 		boundingSize = clone.Size
-		
-		clone.CFrame = CFrame.new(0, math.rad(180), 0)
+
+		clone.CFrame = CFrame.Angles(0, math.rad(180), 0)
 	else 
 		warn("EGG VARNING: Unsupported pet object:", clone.ClassName, petName)
-		
+
 		worldModel:Destroy()
 		camera:Destroy()
 		return
 	end
-	
+
 	-- Recalculate after centering
 	if clone:IsA("Model") then 
 		boundingCFrame, boundingSize = clone:GetBoundingBox()
@@ -267,7 +332,7 @@ local function setupViewport(viewport, petName)
 	local maxSize = math.max(boundingSize.X, boundingSize.Y, boundingSize.Z)
 
 	if maxSize <= 0 then maxSize = 5 end 
-	
+
 	local center = boundingCFrame.Position
 	local distance = maxSize * 2.1
 
@@ -293,6 +358,21 @@ local hatch3Number = eggHost:WaitForChild("EggHatch3Number")
 local autoNumberLabel = eggHost:WaitForChild("EggAutoNumberLabel")
 local autoNumber = eggHost:WaitForChild("EggAutoNumber")
 
+--// Save original Egg1 UI visibility
+local normalEggVisibility = {
+	Buy1Kay = buy1Kay.Visible,
+	Buy3Kay = buy3Kay.Visible,
+	BuyAutoKay = buyAutoKay.Visible,
+
+	LuckBarWindow = luckBarWindow.Visible,
+	LuckLabel = luckLabel.Visible,
+	LuckInfoButton = luckInfoButton.Visible,
+
+	AutoDeleteMenu = eggAutoDelMenu.Visible,
+
+	BuyAutoButton = buyAutoButton.Visible,
+}
+
 --// Pet buttons
 local petButtonConnections = {}
 
@@ -314,7 +394,7 @@ local function updateEggPetButtons(state)
 			local viewport = button:FindFirstChild("EggPetViewModel")
 			local nameLabel = button:FindFirstChild("EggPetName")
 			local percentLabel = button:FindFirstChild("EggPetPercent")
-			
+
 			local autoDeleteIcon = button:FindFirstChild("EggAutoDelIcon")
 
 			if nameLabel then
@@ -326,13 +406,17 @@ local function updateEggPetButtons(state)
 			end
 
 			setupViewport(viewport, petData.PetName)
-			
+
 			if autoDeleteIcon then 
-				autoDeleteIcon.Visible = petData.SpecificAutoDelete == true
+				autoDeleteIcon.Visible = currentEggName ~= "EggDonate" and petData.SpecificAutoDelete == true
 			end
 
 			if button:IsA("GuiButton") then
 				local connection = button.Activated:Connect(function()
+					if currentEggName == "EggDonate" then
+						return
+					end
+
 					if uiBusy then return end 
 
 					specificAutoDeleteEvent:FireServer(currentEggName, petData.PetName)
@@ -363,6 +447,10 @@ local function updateGlobalAutoDelete(state)
 end
 
 local function toggleGlobalAutoDelete(rarityName)
+	if currentEggName == "EggDonate" then
+		return
+	end
+
 	if uiBusy then return end 
 
 	globalAutoDeleteEvent:FireServer(rarityName)
@@ -390,61 +478,185 @@ end)
 
 --// State refresh
 local function refreshEggUI()
-	if not eggHost.Visible then return end 
-
-	local success, state = pcall(function()
-		return eggStateFunction:InvokeServer(currentEggName)
-	end)
-
-	if not success or not state then return end 
-	
-	print(
-		"[EGG UI STATE]",
-		"LuckOpenings:", state.LuckOpenings,
-		"LuckMultiplier:", state.LuckMultiplier
-	)
-
-	currentState = state 
-
-	-- Current x1 price
-	buy1Price.Text = FormatModule.FormatNumber(state.CurrentPrice or 0)
-
-	-- Current possible batch
-	local availableAmount = state.AvailableAmount or 0
-
-	hatch3Number.Text = "x" .. tostring(availableAmount)
-	autoNumber.Text = "x" .. tostring(availableAmount)
-	hatch3Label.Text = availableAmount > 0 and "OPEN " .. tostring(availableAmount) or "OPEN"
-	autoNumberLabel.Text = availableAmount > 0 and "OPEN " .. tostring(availableAmount) or "OPEN"
-
-	-- Exact sequential price
-	if availableAmount > 0 then
-		buy3Price.Text = FormatModule.FormatNumber(state.BatchPrice or 0)
-		buyAutoPrice.Text = FormatModule.FormatNumber(state.BatchPrice or 0)
-	else
-		buy3Price.Text = FormatModule.FormatNumber(state.CurrentPrice or 0)
-		buyAutoPrice.Text = FormatModule.FormatNumber(state.CurrentPrice or 0)
+	if not eggHost.Visible then
+		return
 	end
 
-	-- Luck
-	luckBar.Position = EggModule.GetLuckBarPosition(state.LuckOpenings or 0)
-	luckLabel.Text = string.format("%d/%.2fx", state.LuckOpenings or 0, state.LuckMultiplier or 1)
-	
-	print(
-		"[EGG UI LUCK]",
-		"Position:", luckBar.Position,
-		"Label:", luckLabel.Text,
-		"Visible:", luckBar.Visible
-	)
+	local requestedEgg = currentEggName
+
+	local success, state = pcall(function()
+
+		return eggStateFunction:InvokeServer(requestedEgg)
+	end)
+
+	if not success or not state then
+		return
+	end
+
+	if requestedEgg ~= currentEggName
+		or not eggHost.Visible then
+
+		return
+	end
+
+	currentState = state
+
+	local isDonate = state.IsDonateEgg == true
+
+	if isDonate then
+		local prices = state.Prices or {}
+
+		buy1Price.Text =
+			tostring(donatePrices[1] or prices[1] or 30) .. " R$"
+
+		buy3Price.Text =
+			tostring(donatePrices[2] or prices[2] or 60) .. " R$"
+
+		buyAutoPrice.Text =
+			tostring(donatePrices[3] or prices[3] or 90) .. " R$"
+
+		hatch3Number.Text = "x2"
+		hatch3Label.Text = "OPEN 2"
+
+		autoNumber.Text = "x3"
+		autoNumberLabel.Text = "OPEN 3"
+
+		buyAutoButton.Visible = true
+
+		buy1Kay.Visible = normalEggVisibility.Buy1Kay
+		buy3Kay.Visible = normalEggVisibility.Buy3Kay
+		buyAutoKay.Visible = normalEggVisibility.BuyAutoKay
+
+		luckBarWindow.Visible = false
+		luckLabel.Visible = false
+		luckInfoButton.Visible = false
+
+		eggAutoDelMenu.Visible = false
+	else
+		--// Restore normal Egg1 UI
+		buy1Kay.Visible = normalEggVisibility.Buy1Kay
+		buy3Kay.Visible = normalEggVisibility.Buy3Kay
+		buyAutoKay.Visible = normalEggVisibility.BuyAutoKay
+
+		luckBarWindow.Visible =
+			normalEggVisibility.LuckBarWindow
+
+		luckLabel.Visible =
+			normalEggVisibility.LuckLabel
+
+		luckInfoButton.Visible =
+			normalEggVisibility.LuckInfoButton
+
+		eggAutoDelMenu.Visible =
+			normalEggVisibility.AutoDeleteMenu
+
+		buyAutoButton.Visible =
+			normalEggVisibility.BuyAutoButton
+
+		buy1Price.Text =
+			FormatModule.FormatNumber(state.CurrentPrice or 0)
+
+		local availableAmount = state.AvailableAmount or 0
+
+		hatch3Number.Text = "x" .. tostring(availableAmount)
+		autoNumber.Text = "x" .. tostring(availableAmount)
+
+		hatch3Label.Text =
+			availableAmount > 0
+			and "OPEN " .. tostring(availableAmount)
+			or "OPEN"
+
+		autoNumberLabel.Text =
+			availableAmount > 0
+			and "OPEN " .. tostring(availableAmount)
+			or "OPEN"
+
+		if availableAmount > 0 then
+
+			buy3Price.Text =
+				FormatModule.FormatNumber(state.BatchPrice or 0)
+
+			buyAutoPrice.Text =
+				FormatModule.FormatNumber(state.BatchPrice or 0)
+
+		else
+
+			buy3Price.Text =
+				FormatModule.FormatNumber(state.CurrentPrice or 0)
+
+			buyAutoPrice.Text =
+				FormatModule.FormatNumber(state.CurrentPrice or 0)
+		end
+
+		luckBar.Position =
+			EggModule.GetLuckBarPosition(state.LuckOpenings or 0)
+
+		luckLabel.Text = string.format(
+			"%d/%.2fx",
+			state.LuckOpenings or 0,
+			state.LuckMultiplier or 1
+		)
+	end
 
 	updateEggPetButtons(state)
 	updateGlobalAutoDelete(state)
 end
 
+--// Load actual Roblox prices
+local function loadDonateEggPrices()
+
+	local config = EggModule.GetEggConfig("EggDonate")
+
+	if not config then
+		return
+	end
+
+	for amount = 1, 3 do
+
+		task.spawn(function()
+
+			local productId = config.Products[amount]
+
+			if not productId or productId <= 0 then
+				return
+			end
+
+			local price = ShopModule.GetRegionalRobuxPrice(
+				productId,
+				Enum.InfoType.Product
+			)
+
+			if price then
+
+				donatePrices[amount] = price
+
+				if currentEggName == "EggDonate"
+					and eggHost.Visible then
+
+					refreshEggUI()
+				end
+			end
+		end)
+	end
+end
+
 --// Hatch host helpers
 local function getHostForAmount(amount)
+	if currentEggName == "EggDonate" then
+
+		if amount >= 3 then
+			return donatHatchTrio
+
+		elseif amount == 2 then
+			return donatHatchDuo
+		end
+
+		return donatHatchSingle
+	end
+
 	if amount >= 3 then
 		return hatchHostTrio
+
 	elseif amount == 2 then
 		return hatchHostDuo
 	end
@@ -507,6 +719,12 @@ local function saveFragmentOriginals(objects)
 				Position = fragment.Position,
 				Size = fragment.Size,
 				Rotation = fragment.Rotation,
+
+				ImageTransparency =
+					(fragment:IsA("ImageLabel")
+						or fragment:IsA("ImageButton"))
+					and fragment.ImageTransparency
+					or nil,
 			}
 		end
 	end
@@ -526,6 +744,13 @@ local function resetFragments(objects)
 			fragment.Size = original.Size 
 			fragment.Rotation = original.Rotation 
 			fragment.Visible = true
+
+			if fragment:IsA("ImageLabel")
+				or fragment:IsA("ImageButton") then
+
+				fragment.ImageTransparency =
+					original.ImageTransparency or 0
+			end
 		end
 	end
 end
@@ -547,17 +772,26 @@ local function resetHatchHost(host, amount)
 	local eggs = getHostEggs(host, amount)
 
 	for index, objects in ipairs(eggs) do
+
+		DonateEggEffects.Clear(objects.Egg)
+
 		resetFragments(objects)
+
+		if objects.Dub:IsA("ImageLabel")
+			or objects.Dub:IsA("ImageButton") then
+
+			objects.Dub.ImageTransparency = 0
+		end
 
 		objects.Egg.Visible = true 
 		objects.Dub.Visible = false
 
 		objects.Egg.Rotation = 0
-		
+
 		if objects.Egg:IsA("ImageLabel") or objects.Egg:IsA("ImageButton") then
 			objects.Egg.ImageTransparency = 0
 		end
-		
+
 
 		setImage(objects.Egg, EggModule.GetAnimationImage(currentEggName, "Stage1"))
 
@@ -613,6 +847,19 @@ end
 local function playStage(eggObjects, stage)
 	local stageName = "Stage" .. tostring(stage)
 	local image = EggModule.GetAnimationImage(currentEggName, stageName)
+
+	--// Donate egg special animation
+	if currentEggName == "EggDonate" then
+
+		DonateEggEffects.PlayStage(
+			eggObjects,
+			stage,
+			image,
+			hatchDuration
+		)
+
+		return
+	end
 
 	for _, objects in ipairs(eggObjects) do
 		setImage(objects.Egg, image)
@@ -747,12 +994,24 @@ local function flashEggFrame(host)
 end 
 
 local function breakOneEgg(host, objects, result)
+	--// Special Donate Egg explosion
+	if currentEggName == "EggDonate" then
+		DonateEggEffects.BreakOne(
+			objects,
+			result,
+			revealPet,
+			resetFragments,
+			hatchDuration
+		)
+		return
+	end
+
 	objects.Egg.Visible = true
-	
+
 	if objects.Egg:IsA("ImageLabel") or objects.Egg:IsA("ImageButton") then
 		objects.Egg.ImageTransparency = 1
 	end
-	
+
 	objects.Dub.Visible = true
 
 	resetFragments(objects)
@@ -816,10 +1075,20 @@ end
 --// Close hatch
 local function closeHatch()
 	tapTutorial:SetAttribute("TapTutorialActive", false)
-	
+
 	if currentHatchHost then
-		currentHatchHost.Visible = false 
-	end 
+		local amount =
+			currentResults and #currentResults or 1
+
+		local eggs = getHostEggs(currentHatchHost, amount)
+
+		for _, objects in ipairs(eggs) do
+
+			DonateEggEffects.Clear(objects.Egg)
+		end
+
+		currentHatchHost.Visible = false
+	end
 
 	currentHatchHost = nil
 	currentResults = nil 
@@ -839,6 +1108,8 @@ end
 
 --// Manual hatch
 local function beginManualHatch(response)
+	uiBusy = true
+
 	local amount = response.Amount or 1
 	local host = getHostForAmount(amount)
 
@@ -854,9 +1125,7 @@ local function beginManualHatch(response)
 
 	eggHost.Visible = false 
 
-	hatchHostSingle.Visible = false 
-	hatchHostDuo.Visible = false 
-	hatchHostTrio.Visible = false 
+	hideAllHatchHosts()
 
 	resetHatchHost(host, amount)
 
@@ -872,7 +1141,7 @@ local function handleManualTap()
 	end 
 
 	if hatchState ~= "WaitingForTap" then return end 
-	
+
 	tapTutorial:SetAttribute("TapTutorialActive", false)
 	hatchState = "AnimatingStages"
 	currentTapStage += 1
@@ -886,12 +1155,17 @@ local function handleManualTap()
 		if currentTapStage >= 4 then
 			playFinalBreak(currentHatchHost, eggObjects, currentResults)
 		else 
-			-- Prepare next image
-			local nextStage = currentTapStage + 1
-			local nextImage = EggModule.GetAnimationImage(currentEggName, "Stage" .. tostring(nextStage))
+			if currentEggName ~= "EggDonate" then
+				local nextStage = currentTapStage + 1
 
-			for _, objects in ipairs(eggObjects) do
-				setImage(objects.Egg, nextImage)
+				local nextImage = EggModule.GetAnimationImage(
+					currentEggName,
+					"Stage" .. tostring(nextStage)
+				)
+
+				for _, objects in ipairs(eggObjects) do
+					setImage(objects.Egg, nextImage)
+				end
 			end
 
 			hatchState = "WaitingForTap"
@@ -933,7 +1207,7 @@ end
 
 local function requestAutoStop()
 	if not autoHatching or autoStopRequested then return end 
-	
+
 	autoStopRequested = true 
 	updateAutoStopButtonState(false)
 end
@@ -941,12 +1215,16 @@ end
 autoStopOpenButton.Activated:Connect(requestAutoStop)
 
 local function runAutoHatch()
+	if currentEggName == "EggDonate" then
+		return
+	end
+
 	if autoHatching then return end
 
 	autoHatching = true
 	autoStopRequested = false
 	uiBusy = true
-	
+
 	--// Show Auto Stop button
 	updateAutoStopButtonState(true)
 	autoStopOpenButton.Visible = true
@@ -977,16 +1255,16 @@ local function runAutoHatch()
 			if autoStopRequested then
 				break
 			end
-			
+
 		end
-		
+
 		pcall(function()
 			automaticModeFunction:InvokeServer("AutoOpenEgg", false)
 		end)
 
 		autoHatching = false
 		autoStopRequested = false
-		
+
 		--// Show Auto Stop button
 		updateAutoStopButtonState(false)
 		autoStopOpenButton.Visible = false
@@ -1021,35 +1299,206 @@ local function requestManualHatch(requestedAmount)
 	end 
 
 	beginManualHatch(response)
+
+end
+
+--// Paid Egg receipt result
+donateEggReceiptEvent.OnClientEvent:Connect(function(response)
+	if typeof(response) ~= "table" then
+		return
+	end
+
+	if response.EggName ~= "EggDonate" then
+		return
+	end
+
+	if typeof(response.Results) ~= "table" then
+		return
+	end
+
+	donatePurchaseBusy = false
+
+	--// Pets are already granted and saved on server.
+
+	--// Show animation only when player is still
+	--// at Donate Egg and no other hatch is running.
+
+	local character = player.Character
+	local rootPart = character and character:FindFirstChild("HumanoidRootPart")
+	local isActuallyInDonateZone = rootPart and getEggAtPosition(rootPart) == "EggDonate"
+
+	if currentEggName == "EggDonate"
+		and isActuallyInDonateZone
+		and not uiBusy
+		and not autoHatching
+		and hatchState == "Idle" then
+
+		beginManualHatch(response)
+
+	else
+
+		showWarning(
+			"Purchased pets added to your inventory!",
+			4
+		)
+	end
+end)
+
+--// Purchase window closed
+MarketplaceService.PromptProductPurchaseFinished:Connect(
+	function(userId, productId, isPurchased)
+		if userId ~= player.UserId then
+			return
+		end
+
+		local config = EggModule.GetEggConfig("EggDonate")
+
+		if not config then
+			return
+		end
+
+		local isDonateProduct = false
+
+		for _, id in pairs(config.Products) do
+
+			if id == productId then
+				isDonateProduct = true
+				break
+			end
+		end
+
+		if not isDonateProduct then
+			return
+		end
+
+		-- Do not allow another purchase while a confirmed one is processing.
+		-- Only the receipt event confirms that the grant was saved.
+		if not isPurchased then
+			donatePurchaseBusy = false
+		elseif donatePurchaseBusy then
+			task.delay(45, function()
+				if donatePurchaseBusy and not uiBusy then
+					donatePurchaseBusy = false
+					if currentEggName == "EggDonate" then
+						showWarning("Purchase processing delayed. Check inventory before buying again.", 5)
+					end
+				end
+			end)
+		end
+
+		-- Do not grant pets here.
+		-- ProcessReceipt handles the actual purchase.
+	end
+)
+--// Donate Egg purchase
+local function requestDonateHatch(amount)
+
+	if uiBusy or autoHatching or donatePurchaseBusy then
+		return
+	end
+
+	if currentEggName ~= "EggDonate" then
+		return
+	end
+
+	local character = player.Character
+	local rootPart = character and character:FindFirstChild("HumanoidRootPart")
+	if not rootPart or getEggAtPosition(rootPart) ~= "EggDonate" then
+		return
+	end
+
+	if not currentState
+		or currentState.PaidRandomAllowed ~= true then
+
+		showWarning(
+			"Paid random eggs are unavailable for this account."
+		)
+
+		return
+	end
+
+	local eggConfig = EggModule.GetEggConfig("EggDonate")
+
+	local productId =
+		eggConfig
+		and eggConfig.Products
+		and eggConfig.Products[amount]
+
+	if not productId or productId <= 0 then
+
+		showWarning("Developer Product not configured.")
+		return
+	end
+
+	donatePurchaseBusy = true
+
+	local success, accepted, reason = pcall(function()
+
+		return donateEggPurchaseFunction:InvokeServer(amount)
+	end)
+
+	if not success or not accepted then
+
+		donatePurchaseBusy = false
+
+		warn(
+			"Donate Egg purchase failed:",
+			reason
+		)
+
+		showWarning(
+			"Could not open purchase. "
+				.. tostring(reason or "")
+		)
+	end
 end
 
 local function requestBuy1()
+	if currentEggName == "EggDonate" then
+		requestDonateHatch(1)
+		return
+	end
+
 	requestManualHatch(1)
 end
 
 local function requestBuy3()
-	if uiBusy then return end 
+	if currentEggName == "EggDonate" then
+		requestDonateHatch(2)
+		return
+	end
 
-	if currentState and currentState.HasTripleHatch ~= true then 
+	if uiBusy then
+		return
+	end
+
+	if currentState
+		and currentState.HasTripleHatch ~= true then
+
 		showWarning("Triple hatch gamepass required!")
-		return 
-	end 
+		return
+	end
 
 	requestManualHatch(EggModule.MAX_MULTI_HATCH)
 end
 
 local function requestAuto()
+	if currentEggName == "EggDonate" then
+		requestDonateHatch(3)
+		return
+	end
+
 	if uiBusy or autoHatching then return end 
 
 	if currentState and currentState.HasAutoHatch ~= true then 
 		showWarning("Auto Hatch gamepass required!")
 		return 
 	end
-	
+
 	local success, accepted, reason = pcall(function()
 		return automaticModeFunction:InvokeServer("AutoOpenEgg", true)
 	end)
-	
+
 	if not success or not accepted then
 		showWarning("Could not start Auto Hatch.")
 		warn("Auto Hatch mode failed.", reason)
@@ -1075,6 +1524,25 @@ end)
 
 hatchHostTrio.Activated:Connect(function()
 	if not autoHatching then handleManualTap() end
+end)
+
+--// Donate HatchHost clicks
+donatHatchSingle.Activated:Connect(function()
+	if not autoHatching then
+		handleManualTap()
+	end
+end)
+
+donatHatchDuo.Activated:Connect(function()
+	if not autoHatching then
+		handleManualTap()
+	end
+end)
+
+donatHatchTrio.Activated:Connect(function()
+	if not autoHatching then
+		handleManualTap()
+	end
 end)
 
 --// Luck info
@@ -1180,53 +1648,74 @@ end)
 --// Egg zone detection
 RunService.RenderStepped:Connect(function()
 	local character = player.Character
-	local rootPart = character and character:FindFirstChild("HumanoidRootPart")
-	if not rootPart then
-		if insideEggZone then
-			insideEggZone = false 
-			
-			if autoHatching then
-				requestAutoStop()
-			end
-			
-			if hatchState == "Idle" then
-				MenuManager.close("Egg")
-			end
+
+	local rootPart =
+		character and character:FindFirstChild("HumanoidRootPart")
+
+	local zoneEggName =
+		rootPart and getEggAtPosition(rootPart) or nil
+
+	local wasInside = insideEggZone
+
+	insideEggZone = zoneEggName ~= nil
+
+	--// Player left all egg zones
+
+	if not zoneEggName then
+
+		if autoHatching then
+			requestAutoStop()
 		end
+
+		if wasInside
+			and hatchState == "Idle"
+			and not uiBusy then
+
+			MenuManager.close("Egg")
+		end
+
 		return
 	end
-	
-	local isInside = isInsideZone(rootPart, egg1Zone)
-	if isInside then 
-		if not insideEggZone then 
-			insideEggZone = true 
-			
-			currentEggName = "Egg1"
-			
-			if hatchState == "Idle" then 
-				MenuManager.openFree("Egg")
-			end
+
+	--// Player entered another egg zone
+
+	if zoneEggName ~= currentEggName then
+
+		-- Finish existing auto hatch first
+		if autoHatching then
+
+			requestAutoStop()
+			return
 		end
-	else 
-		if insideEggZone then
-			insideEggZone = false 
-			
-			-- Stop Auto hatch after the current paid batch
-			if autoHatching then 
-				requestAutoStop()
-			end
-			
-			if hatchState == "Idle" then 
-				MenuManager.close("Egg")
-			end
+
+		-- Do not switch egg during animation
+		if uiBusy or hatchState ~= "Idle" then
+			return
 		end
+
+		currentEggName = zoneEggName
+		currentState = nil
+
+		MenuManager.openFree("Egg")
+
+		task.defer(refreshEggUI)
+
+		return
+	end
+
+	--// Player re-entered the same egg zone
+
+	if not wasInside
+		and hatchState == "Idle"
+		and not uiBusy then
+
+		MenuManager.openFree("Egg")
+		task.defer(refreshEggUI)
 	end
 end)
 
 --// Initial setup
-hatchHostSingle.Visible = false 
-hatchHostDuo.Visible = false 
-hatchHostTrio.Visible = false 
+hideAllHatchHosts()
 
 eggWarning.Visible = false 
 
@@ -1244,4 +1733,17 @@ task.spawn(function()
 	end
 end)
 
-print("EggUI 1.3 loaded")
+task.spawn(loadDonateEggPrices)
+
+player:GetAttributeChangedSignal(
+	"DonateEggPolicyAllowed"
+):Connect(function()
+
+	if currentEggName == "EggDonate"
+		and eggHost.Visible then
+
+		task.defer(refreshEggUI)
+	end
+end)
+
+print("EggUI 1.4 loaded")
