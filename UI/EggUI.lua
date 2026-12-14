@@ -46,7 +46,7 @@ local egg1Zone = egg1World:WaitForChild("Egg1Zone")
 
 local donateEggWorld = petStoneAgeEggFolder:WaitForChild("DonatEgg")
 
-local donateEggZone = donateEggWorld:WaitForChild("DonatEggZone")
+local donateEggZone = donateEggWorld:WaitForChild("DonateEggZone")
 
 local insideEggZone = false
 
@@ -101,6 +101,9 @@ local autoStopRequested = false
 
 local donatePurchaseBusy = false
 local donatePrices = {}
+
+local donatePromptOpen = false
+local pendingDonateResponse = nil
 
 local currentHatchHost = nil
 local currentResults = nil
@@ -304,18 +307,19 @@ local function setupViewport(viewport, petName)
 	local boundingCFrame
 	local boundingSize
 
-	if clone:IsA("Model") then 
+	if clone:IsA("Model") then
 		boundingCFrame, boundingSize = clone:GetBoundingBox()
 
 		local pivot = clone:GetPivot()
 		local relativePivot = boundingCFrame:ToObjectSpace(pivot)
 
-		clone:PivotTo(CFrame.Angles(0, math.rad(180), 0) * relativePivot)
+		clone:PivotTo(CFrame.Angles(0, 0, 0) * relativePivot)
+
 	elseif clone:IsA("BasePart") then
 		boundingCFrame = clone.CFrame
 		boundingSize = clone.Size
 
-		clone.CFrame = CFrame.Angles(0, math.rad(180), 0)
+		clone.CFrame = CFrame.Angles(0, 0, 0)
 	else 
 		warn("EGG VARNING: Unsupported pet object:", clone.ClassName, petName)
 
@@ -686,8 +690,15 @@ local function getEggObjects(host, index)
 		RarityIcon = host:FindFirstChild("PetRarityIcon" .. tostring(index)),
 		RarityLabel = host:FindFirstChild("PetRarityLabel" .. tostring(index)),
 		PetName = host:FindFirstChild("EggPetName" .. tostring(index)),
-		AutoDeleteIcon = host:FindFirstChild("HatchAutoDelIcon" .. tostring(index)),
-		AutoDeleteLabel = host:FindFirstChild("HatchAutoDelLabel" .. tostring(index)),
+		AutoDeleteIcon = host:FindFirstChild(
+			"HatchAutoDelIcon" .. tostring(index),
+			true
+		),
+
+		AutoDeleteLabel = host:FindFirstChild(
+			"HatchAutoDelLabel" .. tostring(index),
+			true
+		),
 	}
 end
 
@@ -755,6 +766,47 @@ local function resetFragments(objects)
 	end
 end
 
+--// Hide all auto-delete UI for Donate Eggs
+local function hideDonateAutoDeleteUI(host)
+
+	if host ~= donatHatchSingle
+		and host ~= donatHatchDuo
+		and host ~= donatHatchTrio then
+
+		return
+	end
+
+	for _, object in ipairs(host:GetDescendants()) do
+
+		if object:IsA("GuiObject") then
+
+			local objectName = string.lower(object.Name)
+
+			local isDeleteObject =
+				string.find(objectName, "autodel", 1, true)
+				or string.find(objectName, "autodelete", 1, true)
+
+			local isDeleteText = false
+
+			if object:IsA("TextLabel")
+				or object:IsA("TextButton") then
+
+				isDeleteText =
+					string.find(
+						string.lower(object.Text),
+						"auto delete",
+						1,
+						true
+					) ~= nil
+			end
+
+			if isDeleteObject or isDeleteText then
+				object.Visible = false
+			end
+		end
+	end
+end
+
 --// Reset hatch host
 local function resetHatchHost(host, amount)
 	local eggFrame = host:FindFirstChild("EggFrame")
@@ -767,6 +819,10 @@ local function resetHatchHost(host, amount)
 		elseif eggFrame:IsA("Frame") then 
 			eggFrame.BackgroundTransparency = 1 
 		end
+	end
+	
+	if currentEggName == "EggDonate" then
+		hideDonateAutoDeleteUI(host)
 	end
 
 	local eggs = getHostEggs(host, amount)
@@ -921,50 +977,87 @@ local function shakeFragment2(fragment, tokenTable)
 	end)
 end
 
+--// Reveal hatched pet
 local function revealPet(objects, result)
-	if not objects or not result then return end 
+	if not objects or not result then
+		return
+	end
 
-	if objects.Viewport then 
+	--// Check egg type
+	local isDonateEgg = currentEggName == "EggDonate"
+
+	--// Pet model
+	if objects.Viewport then
 		setupViewport(objects.Viewport, result.PetName)
-
-		objects.Viewport.Visible = true 
-	end 
-
-	if objects.PetName then 
-		objects.PetName.Text = result.DisplayName or result.PetName
-		objects.PetName.Visible = true 
+		objects.Viewport.Visible = true
 	end
 
-	if objects.RarityLabel then 
+	--// Pet name
+	if objects.PetName then
+		objects.PetName.Text =
+			result.DisplayName or result.PetName
+
+		objects.PetName.Visible = true
+	end
+
+	--// Rarity label
+	if objects.RarityLabel then
 		objects.RarityLabel.Text = result.Rarity or ""
-		objects.RarityLabel.Visible = true 
+		objects.RarityLabel.Visible = true
 	end
 
-	if objects.RarityIcon then 
+	--// Rarity icon
+	if objects.RarityIcon then
 		local rarityIcon = PetModule.GetRarityIcon(result.Rarity)
-		setImage(objects.RarityIcon, rarityIcon)
-		objects.RarityIcon.Visible = true 
-	end 
 
-	if result.AutoDeleted then
+		setImage(objects.RarityIcon, rarityIcon)
+		objects.RarityIcon.Visible = true
+	end
+
+	--// Auto Delete UI
+	--// Donate pets must NEVER show auto-delete indicators
+
+	if isDonateEgg then
+
 		if objects.AutoDeleteIcon then
-			objects.AutoDeleteIcon.Visible = true 
-		end 
+			objects.AutoDeleteIcon.Visible = false
+		end
 
 		if objects.AutoDeleteLabel then
-			objects.AutoDeleteLabel.Text = "Auto Delete " .. (result.DisplayName or result.PetName)
-			objects.AutoDeleteLabel.Visible = true 
+			objects.AutoDeleteLabel.Visible = false
+			objects.AutoDeleteLabel.Text = ""
 		end
-	else 
-		if objects.AutoDeleteIcon then 
-			objects.AutoDeleteIcon.Visible = false 
-		end 
 
-		if objects.AutoDeleteLabel then 
-			objects.AutoDeleteLabel.Visible = false 
-		end 
-	end 
-end 
+		return
+	end
+
+	--// Normal Egg1 auto-delete behavior
+
+	if result.AutoDeleted == true then
+
+		if objects.AutoDeleteIcon then
+			objects.AutoDeleteIcon.Visible = true
+		end
+
+		if objects.AutoDeleteLabel then
+			objects.AutoDeleteLabel.Text =
+				"Auto Delete " .. (result.DisplayName or result.PetName)
+
+			objects.AutoDeleteLabel.Visible = true
+		end
+
+	else
+
+		if objects.AutoDeleteIcon then
+			objects.AutoDeleteIcon.Visible = false
+		end
+
+		if objects.AutoDeleteLabel then
+			objects.AutoDeleteLabel.Visible = false
+			objects.AutoDeleteLabel.Text = ""
+		end
+	end
+end
 
 local function flashEggFrame(host)
 	local eggFrame = host:FindFirstChild("EggFrame")
@@ -1053,19 +1146,81 @@ local function breakOneEgg(host, objects, result)
 	objects.Dub.Visible = false 
 end
 
+--// Final egg break
 local function playFinalBreak(host, eggObjects, results)
+
 	hatchState = "FinalBreak"
 
 	local completed = 0
+	local expected = #results
 
-	for index, objects in ipairs(eggObjects) do
+	if #eggObjects ~= expected then
+		warn(
+			"[EggUI] Hatch object count mismatch!",
+			"Expected:", expected,
+			"Found:", #eggObjects,
+			"Host:", host.Name
+		)
+	end
+
+	for index = 1, expected do
+
+		local objects = eggObjects[index]
+		local result = results[index]
+
 		task.spawn(function()
-			breakOneEgg(host, objects, results[index])
+
+			local success, err = pcall(function()
+
+				if not objects then
+					error("Egg objects missing at index " .. index)
+				end
+
+				if not result then
+					error("Pet result missing at index " .. index)
+				end
+
+				breakOneEgg(host, objects, result)
+			end)
+
+			if not success then
+
+				warn(
+					"[EggUI] Final break failed!",
+					"Egg:", index,
+					"Error:", err
+				)
+
+				--// Visual fallback
+				--// Pet was already granted by the server.
+
+				if objects and result then
+
+					local fallbackSuccess, fallbackError = pcall(function()
+
+						DonateEggEffects.Clear(objects.Egg)
+
+						objects.Dub.Visible = false
+						objects.Egg.Visible = false
+
+						revealPet(objects, result)
+					end)
+
+					if not fallbackSuccess then
+						warn(
+							"[EggUI] Fallback failed!",
+							"Egg:", index,
+							fallbackError
+						)
+					end
+				end
+			end
+
 			completed += 1
 		end)
 	end
 
-	while completed < #eggObjects do
+	while completed < expected do
 		task.wait()
 	end
 
@@ -1130,6 +1285,36 @@ local function beginManualHatch(response)
 	resetHatchHost(host, amount)
 
 	host.Visible = true 
+end
+
+local function handleConfirmedDonateReceipt(response)
+
+	donatePurchaseBusy = false
+
+	local character = player.Character
+
+	local rootPart =
+		character and character:FindFirstChild("HumanoidRootPart")
+
+	local insideDonate =
+		rootPart
+		and getEggAtPosition(rootPart) == "EggDonate"
+
+	if currentEggName == "EggDonate"
+		and insideDonate
+		and not uiBusy
+		and not autoHatching
+		and hatchState == "Idle" then
+
+		beginManualHatch(response)
+
+	else
+
+		showWarning(
+			"Purchased pets added to your inventory!",
+			4
+		)
+	end
 end
 
 local function handleManualTap()
@@ -1304,6 +1489,7 @@ end
 
 --// Paid Egg receipt result
 donateEggReceiptEvent.OnClientEvent:Connect(function(response)
+
 	if typeof(response) ~= "table" then
 		return
 	end
@@ -1316,32 +1502,13 @@ donateEggReceiptEvent.OnClientEvent:Connect(function(response)
 		return
 	end
 
-	donatePurchaseBusy = false
-
-	--// Pets are already granted and saved on server.
-
-	--// Show animation only when player is still
-	--// at Donate Egg and no other hatch is running.
-
-	local character = player.Character
-	local rootPart = character and character:FindFirstChild("HumanoidRootPart")
-	local isActuallyInDonateZone = rootPart and getEggAtPosition(rootPart) == "EggDonate"
-
-	if currentEggName == "EggDonate"
-		and isActuallyInDonateZone
-		and not uiBusy
-		and not autoHatching
-		and hatchState == "Idle" then
-
-		beginManualHatch(response)
-
-	else
-
-		showWarning(
-			"Purchased pets added to your inventory!",
-			4
-		)
+	-- Wait until Roblox purchase window closes
+	if donatePromptOpen then
+		pendingDonateResponse = response
+		return
 	end
+
+	handleConfirmedDonateReceipt(response)
 end)
 
 --// Purchase window closed
@@ -1369,6 +1536,16 @@ MarketplaceService.PromptProductPurchaseFinished:Connect(
 
 		if not isDonateProduct then
 			return
+		end
+		
+		donatePromptOpen = false
+
+		if pendingDonateResponse then
+
+			local response = pendingDonateResponse
+			pendingDonateResponse = nil
+
+			handleConfirmedDonateReceipt(response)
 		end
 
 		-- Do not allow another purchase while a confirmed one is processing.
@@ -1431,6 +1608,7 @@ local function requestDonateHatch(amount)
 	end
 
 	donatePurchaseBusy = true
+	donatePromptOpen = true
 
 	local success, accepted, reason = pcall(function()
 
