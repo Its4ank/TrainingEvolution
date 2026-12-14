@@ -172,4 +172,15 @@ FormatModule.MaxSuffix = getSuffix(MAX_SUFFIX_INDEX)
 
 FormatModule.MaxSuffixExponent = MAX_SUFFIX_INDEX * 3
 
+--// Format Game Time
+function FormatModule.FormatDuration(totalSeconds)
+	local total = math.max(0, math.floor(tonumber(totalSeconds) or 0))
+
+	local hours = math.floor(total / 3600)
+	local minutes = math.floor((total % 3600) / 60)
+	local seconds = total % 60
+
+	return string.format("%02d:%02d:%02d", hours, minutes, seconds)
+end
+
 return FormatModule
