@@ -1,4 +1,4 @@
---// EggServer 1.3v
+--// EggServer 1.4v
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -355,6 +355,14 @@ local function hatchEgg(player, eggName, requestedAmount)
 		}
 	end
 	
+	--// Paid eggs cannot use normal hatch requests
+	if eggConfig.IsDonateEgg == true then
+		return {
+			Success = false,
+			Error = "PaidEggRequiresPurchase",
+		}
+	end
+	
 	hatchLocks[player] = true
 	
 	local success, response = pcall(function()
@@ -476,6 +484,70 @@ local function getEggState(player, eggName)
 	local eggConfig = EggModule.GetEggConfig(eggName)
 	if not eggConfig then return nil end
 	
+	--// Donate Egg State
+	if eggConfig.IsDonateEgg == true then
+
+		local pets = {}
+
+		for _, eggPet in ipairs(eggConfig.Pets) do
+
+			local petConfig =
+				PetModule.GetPetConfig(eggPet.PetName)
+
+			table.insert(pets, {
+				PetName = eggPet.PetName,
+
+				DisplayName =
+					PetModule.GetDisplayName(eggPet.PetName),
+
+				Rarity =
+					petConfig and petConfig.Rarity or "",
+
+				ModelName =
+					petConfig and petConfig.ModelName or eggPet.PetName,
+
+				ButtonName = eggPet.ButtonName,
+
+				Chance = eggPet.Chance,
+
+				SpecificAutoDelete = false,
+			})
+		end
+
+		local openedValue = getEggOpenedValue(player, eggName)
+
+		return {
+			EggName = eggName,
+
+			Currency = "Robux",
+			IsDonateEgg = true,
+
+			CurrentPrice = eggConfig.Prices[1],
+			BatchPrice = eggConfig.Prices[3],
+
+			Prices = eggConfig.Prices,
+			Products = eggConfig.Products,
+
+			AvailableAmount = 3,
+
+			HasTripleHatch = true,
+			HasAutoHatch = false,
+
+			PaidRandomAllowed =
+				player:GetAttribute("DonateEggPolicyAllowed") == true,
+
+			FreeStorage = PetServiceModule.GetFreeStorage(player),
+
+			EggOpened = openedValue and openedValue.Value or 0,
+
+			LuckOpenings = 0,
+			LuckMultiplier = 1,
+
+			Pets = pets,
+			GlobalAutoDelete = {},
+		}
+	end
+	
 	local money = getMoney(player)
 	
 	local openedValue = getEggOpenedValue(player, eggName)
@@ -556,6 +628,13 @@ end
 specificAutoDeleteEvent.OnServerEvent:Connect(function(player, eggName, petName)
 	if player:GetAttribute("DataReady") ~= true then return end 
 	if typeof(eggName) ~= "string" or typeof(petName) ~= "string" then return end 
+	
+	local config = EggModule.GetEggConfig(eggName)
+	if not config then return end
+
+	if config.IsDonateEgg == true then
+		return
+	end
 	
 	local eggPetConfig = EggModule.GetEggPetConfig(eggName, petName)
 	if not eggPetConfig then return end 
@@ -648,4 +727,4 @@ game:BindToClose(function()
 	end
 end)
 
-print("EggServer 1.3 loaded")
+print("EggServer 1.4 loaded")
