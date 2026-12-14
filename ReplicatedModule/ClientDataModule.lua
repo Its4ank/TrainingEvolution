@@ -108,5 +108,12 @@ function ClientDataModule.GetTreadmillTrainingTime(player, treadmillId)
 	return ClientDataModule.GetTreadmill(player, treadmillId):WaitForChild("TrainingTime")
 end
 
+function ClientDataModule.GetSkinChoice(player)
+
+	return ClientDataModule
+		.GetPlayerData(player)
+		:WaitForChild("SkinChoice")
+
+end
 
 return ClientDataModule
