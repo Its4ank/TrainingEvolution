@@ -576,7 +576,7 @@ end
 local donateEggZone = workspace
 	:WaitForChild("PetStoneAgeEggFolder")
 	:WaitForChild("DonatEgg")
-	:WaitForChild("DonatEggZone")
+	:WaitForChild("DonateEggZone")
 
 local lastDonatePrompt = {}
 
@@ -702,18 +702,6 @@ MarketplaceService.ProcessReceipt = function(receipt)
 		productToDonateAmount[receipt.ProductId]
 
 	if donateAmount then
-
-		if not checkDonateEggPolicy(player) then
-
-			warn(
-				"Donate Egg receipt blocked by policy:",
-				player.Name,
-				receipt.PurchaseId
-			)
-
-			return Enum.ProductPurchaseDecision.NotProcessedYet
-		end
-
 		local ok, granted, reason, results = pcall(
 			grantDonateEggPurchase.Invoke,
 			grantDonateEggPurchase,
