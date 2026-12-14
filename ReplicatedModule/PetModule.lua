@@ -246,6 +246,98 @@ PetModule.Pets = {
 			RacePower = 5.5,
 		},
 	},
+	
+	--// DONATE PETS
+
+	BabyMammoth = {
+		Name = "Baby Mammoth",
+		DisplayName = "Baby Mammoth",
+		ModelName = "BabyMammoth",
+		ModelFolder = "EggDonate",
+
+		Rarity = "Common",
+		Icon = "",
+
+		IsDonatePet = true,
+
+		BaseStats = {
+			Energy = 26,
+			Money = 22,
+			RacePower = 6.5,
+		},
+	},
+
+	Sabertooth = {
+		Name = "Sabertooth",
+		DisplayName = "Sabertooth",
+		ModelName = "Sabertooth",
+		ModelFolder = "EggDonate",
+
+		Rarity = "Uncommon",
+		Icon = "",
+
+		IsDonatePet = true,
+
+		BaseStats = {
+			Energy = 40,
+			Money = 35,
+			RacePower = 10,
+		},
+	},
+
+	SmallRaptor = {
+		Name = "Small Raptor",
+		DisplayName = "Small Raptor",
+		ModelName = "SmallRaptor",
+		ModelFolder = "EggDonate",
+
+		Rarity = "Rare",
+		Icon = "",
+
+		IsDonatePet = true,
+
+		BaseStats = {
+			Energy = 60,
+			Money = 52,
+			RacePower = 15,
+		},
+	},
+
+	Triceratops = {
+		Name = "Triceratops",
+		DisplayName = "Triceratops",
+		ModelName = "Triceratops",
+		ModelFolder = "EggDonate",
+
+		Rarity = "Epic",
+		Icon = "",
+
+		IsDonatePet = true,
+
+		BaseStats = {
+			Energy = 88,
+			Money = 76,
+			RacePower = 23,
+		},
+	},
+
+	TRex = {
+		Name = "T-Rex",
+		DisplayName = "T-Rex",
+		ModelName = "T-Rex",
+		ModelFolder = "EggDonate",
+
+		Rarity = "Legendary",
+		Icon = "",
+
+		IsDonatePet = true,
+
+		BaseStats = {
+			Energy = 125,
+			Money = 108,
+			RacePower = 32,
+		},
+	},
 }
 
 PetModule.LegacyPetNames = {
