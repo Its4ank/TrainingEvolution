@@ -793,13 +793,15 @@ grantDonateEggPurchaseFunction.OnInvoke = function(
 			return false, "EGG_DATA_MISSING"
 		end
 
-		results = {}
+		local results = {}
 
 		--// Roll and create each paid pet
 
 		for index = 1, amount do
 
 			local petName = rollDonatePet()
+			local pattern = PetModule.RollPattern()
+			local tier = PetModule.RollTier()
 
 			if not petName then
 				return false, "PET_ROLL_FAILED"
@@ -815,8 +817,8 @@ grantDonateEggPurchaseFunction.OnInvoke = function(
 				PetServiceModule.CreatePet(
 					player,
 					petName,
-					1,
-					0,
+					pattern,
+					tier,
 					true
 				)
 
@@ -843,11 +845,32 @@ grantDonateEggPurchaseFunction.OnInvoke = function(
 
 				Rarity = petConfig.Rarity,
 
-				Pattern = 1,
-				Tier = 0,
+				Pattern = pattern,
+				Tier = tier,
 
 				AutoDeleted = false,
 			})
+		end
+		
+		--// Verify purchased pets
+		print(
+			"[DONATE EGG CHECK]",
+			"Requested:", amount,
+			"Created:", #createdPets,
+			"Results:", #results
+		)
+
+		if #createdPets ~= amount or #results ~= amount then
+
+			warn(
+				"[DONATE EGG ERROR]",
+				"Incomplete pet batch!",
+				"Expected:", amount,
+				"Created:", #createdPets,
+				"Results:", #results
+			)
+
+			return false, "INCOMPLETE_BATCH"
 		end
 
 		--// Update hatch counters
