@@ -39,12 +39,15 @@ function PlayerDataSetupModule.setup(player)
 	--// PlayerData
 	local playerData = getOrCreateFolder(player, "PlayerData")
 	
+	getOrCreateValue(playerData, "StringValue", "SkinChoice", "")
+	
 	getOrCreateValue(playerData, "NumberValue", "Money", 0)
 	getOrCreateValue(playerData, "IntValue", "Gems", 0)
 	getOrCreateValue(playerData, "NumberValue", "RaceTouch", 0)
 	getOrCreateValue(playerData, "IntValue", "SrRobux", 0)
 	getOrCreateValue(playerData, "IntValue", "MaxEquippedPets", 3)
 	getOrCreateValue(playerData, "IntValue", "EggHatched", 0)
+	getOrCreateValue(playerData, "NumberValue", "TotalPlaytime", 0)
 	getOrCreateValue(playerData, "IntValue", "MaxPetStorage", 50)
 	
 	getOrCreateValue(playerData, "StringValue", "LastSeenUpdate", "")
