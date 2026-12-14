@@ -10,9 +10,11 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local XPModule = require(game.ServerScriptService.Modules.XPModule)
 local PlayerDataSetupModule = require(game.ServerScriptService.Modules.PlayerDataSetupModule)
 local BoostModule = require(game.ServerScriptService.Modules.BoostModule)
+local PetServiceModule = require(game.ServerScriptService.Modules.PetServiceModule)
 
 local PetModule = require(game.ReplicatedStorage.Modules.PetModule)
 local ShopModule = require(game.ReplicatedStorage.Modules.ShopModule)
+local EggModule = require(game.ReplicatedStorage.Modules.EggModule)
 
 local trainerEvent = ReplicatedStorage:WaitForChild("TrainerEvent")
 local playerDataLoadedEvent = trainerEvent:WaitForChild("PlayerDataLoadedEvent")
@@ -31,6 +33,18 @@ if not grantPassPurchaseFunction then
 	grantPassPurchaseFunction.Parent = ServerScriptService
 end
 
+--// Donate Egg Purchase Grant
+local grantDonateEggPurchaseFunction = ServerScriptService:FindFirstChild("GrantDonateEggPurchaseFunction")
+
+if not grantDonateEggPurchaseFunction then
+	grantDonateEggPurchaseFunction = Instance.new("BindableFunction")
+	grantDonateEggPurchaseFunction.Name =
+		"GrantDonateEggPurchaseFunction"
+
+	grantDonateEggPurchaseFunction.Parent =
+		ServerScriptService
+end
+
 local grantSRPotionPurchaseFunction = ServerScriptService:FindFirstChild("GrantSRPotionPurchaseFunction")
 if not grantSRPotionPurchaseFunction then
 	grantSRPotionPurchaseFunction = Instance.new("BindableFunction")
@@ -43,6 +57,24 @@ local SERVER_ID = game.JobId
 
 local DATA_STORE_NAME = "TrainingEvolution_Data_v1"
 local dataStore = DataStoreService:GetDataStore(DATA_STORE_NAME)
+
+local totalPlaytimeTicks = {}
+
+local function updateTotalPlaytime(player)
+	local previous = totalPlaytimeTicks[player]
+	if not previous then return end
+
+	local now = os.clock()
+	totalPlaytimeTicks[player] = now
+
+	local playerData = player:FindFirstChild("PlayerData")
+	local totalPlaytime = playerData
+		and playerData:FindFirstChild("TotalPlaytime")
+
+	if totalPlaytime then
+		totalPlaytime.Value += math.max(0, now - previous)
+	end
+end
 
 local AUTOSAVE_TIME = 60
 local SESSION_LOCK_TTL = 300
@@ -237,6 +269,132 @@ local function savePlayer(player)
 	unlockPlayerSave(player)
 	
 	return success, err
+end
+
+--==================================================
+-- PERMANENT SKIN SELECTION
+--==================================================
+
+local saveSkinChoiceFunction =
+	ServerScriptService:WaitForChild("SaveSkinChoiceFunction")
+
+
+local function isValidSkinChoice(choice)
+
+	return choice == "Boy" or choice == "Girl"
+
+end
+
+
+saveSkinChoiceFunction.OnInvoke = function(player, choice)
+	if typeof(player) ~= "Instance"
+		or not player:IsA("Player") then
+
+		return false, "INVALID_PLAYER"
+
+	end
+
+	if not isValidSkinChoice(choice) then
+		return false, "INVALID_SKIN"
+	end
+
+	if player:GetAttribute("DataReady") ~= true then
+		return false, "DATA_NOT_READY"
+	end
+
+	lockPlayerSave(player)
+
+	local skinChoice
+	local changed = false
+
+	local ok, success, result = pcall(function()
+
+		if player.Parent ~= Players
+			or player:GetAttribute("DataReady") ~= true then
+
+			return false, "DATA_NOT_READY"
+
+		end
+
+		local playerData = player:FindFirstChild("PlayerData")
+
+		skinChoice = playerData
+			and playerData:FindFirstChild("SkinChoice")
+
+		if not skinChoice
+			or not skinChoice:IsA("StringValue") then
+
+			return false, "SKIN_DATA_NOT_FOUND"
+
+		end
+
+		-- Existing choice cannot be changed
+
+		if isValidSkinChoice(skinChoice.Value) then
+
+			return true, skinChoice.Value
+
+		end
+
+		if skinChoice.Value ~= "" then
+			return false, "INVALID_SAVED_SKIN"
+		end
+
+		-- Save first selection
+
+		skinChoice.Value = choice
+		changed = true
+
+		local saved, saveError = savePlayerUnlocked(player)
+
+		if not saved then
+
+			warn(
+				"[DataSaveServer] Skin save failed:",
+				player.Name,
+				saveError
+			)
+
+			return false, "SAVE_FAILED"
+
+		end
+
+		return true, skinChoice.Value
+
+	end)
+
+	-- Restore previous value if saving failed
+
+	if (not ok or not success)
+		and changed
+		and skinChoice then
+
+		skinChoice.Value = ""
+
+	end
+
+	unlockPlayerSave(player)
+
+	if not ok then
+
+		warn("[DataSaveServer] Skin error:", success)
+
+		return false, "INTERNAL_ERROR"
+
+	end
+
+	if success then
+
+		print(
+			"[DataSaveServer] Skin saved:",
+			player.Name,
+			result
+		)
+
+	end
+
+	return success, result
+
 end
 
 local function setupPotions(player)
@@ -522,6 +680,247 @@ grantPotionPurchaseFunction.OnInvoke = function(player, purchaseId, potionId, am
 	return true, "PURCHASE_GRANTED"
 end
 
+--// DONATE EGG PURCHASE GRANT
+
+local function rollDonatePet()
+
+	local config = EggModule.GetEggConfig("EggDonate")
+
+	if not config then
+		return nil
+	end
+
+	local totalChance = 0
+
+	for _, pet in ipairs(config.Pets) do
+		totalChance += pet.Chance
+	end
+
+	if totalChance <= 0 then
+		return nil
+	end
+
+	local roll = math.random() * totalChance
+	local accumulated = 0
+
+	for _, pet in ipairs(config.Pets) do
+
+		accumulated += pet.Chance
+
+		if roll <= accumulated then
+			return pet.PetName
+		end
+	end
+
+	return config.Pets[#config.Pets].PetName
+end
+
+
+grantDonateEggPurchaseFunction.OnInvoke = function(
+	player,
+	purchaseId,
+	amount
+)
+
+	if not player or not player:IsA("Player") then
+		return false, "INVALID_PLAYER"
+	end
+
+	if player:GetAttribute("DataReady") ~= true then
+		return false, "DATA_NOT_READY"
+	end
+
+	if typeof(purchaseId) ~= "string" or purchaseId == "" then
+		return false, "INVALID_PURCHASE_ID"
+	end
+
+	if amount ~= 1 and amount ~= 2 and amount ~= 3 then
+		return false, "INVALID_AMOUNT"
+	end
+
+	local eggConfig = EggModule.GetEggConfig("EggDonate")
+
+	if not eggConfig then
+		return false, "EGG_NOT_FOUND"
+	end
+
+	if not eggConfig.Products[amount]
+		or eggConfig.Products[amount] <= 0 then
+
+		return false, "PRODUCT_NOT_CONFIGURED"
+	end
+
+	--// Lock profile
+
+	lockPlayerSave(player)
+
+	local createdPets = {}
+	local createdReceipt = nil
+
+	local countersUpdated = false
+	local eggHatched = nil
+	local eggOpened = nil
+
+	local ok, granted, reason, results = pcall(function()
+
+		if player:GetAttribute("DataReady") ~= true then
+			return false, "DATA_NOT_READY"
+		end
+
+		local receipts = setupPurchaseReceipts(player)
+
+		local receiptName = "Receipt_" .. purchaseId
+
+		--// Prevent duplicate grants
+
+		if receipts:FindFirstChild(receiptName) then
+			return true, "ALREADY_PROCESSED", nil
+		end
+
+		local playerData = player:FindFirstChild("PlayerData")
+		local eggData = player:FindFirstChild("EggData")
+
+		local eggOpenedFolder =
+			eggData and eggData:FindFirstChild("EggOpened")
+
+		eggHatched =
+			playerData and playerData:FindFirstChild("EggHatched")
+
+		eggOpened =
+			eggOpenedFolder and eggOpenedFolder:FindFirstChild("EggDonate")
+
+		if not eggHatched or not eggOpened then
+			return false, "EGG_DATA_MISSING"
+		end
+
+		results = {}
+
+		--// Roll and create each paid pet
+
+		for index = 1, amount do
+
+			local petName = rollDonatePet()
+
+			if not petName then
+				return false, "PET_ROLL_FAILED"
+			end
+
+			local petConfig = PetModule.GetPetConfig(petName)
+
+			if not petConfig then
+				return false, "PET_CONFIG_MISSING"
+			end
+
+			local petFolder, createError =
+				PetServiceModule.CreatePet(
+					player,
+					petName,
+					1,
+					0,
+					true
+				)
+
+			if not petFolder then
+				return false, createError or "PET_CREATE_FAILED"
+			end
+
+			table.insert(createdPets, petFolder)
+
+			--// Purchased marker
+
+			local marker = Instance.new("BoolValue")
+			marker.Name = "PurchasedWithRobux"
+			marker.Value = true
+			marker.Parent = petFolder
+
+			table.insert(results, {
+				PetId = petFolder.Name,
+
+				PetName = petName,
+
+				DisplayName =
+					PetModule.GetDisplayName(petName),
+
+				Rarity = petConfig.Rarity,
+
+				Pattern = 1,
+				Tier = 0,
+
+				AutoDeleted = false,
+			})
+		end
+
+		--// Update hatch counters
+
+		eggHatched.Value += amount
+		eggOpened.Value += amount
+
+		countersUpdated = true
+
+		--// Save receipt marker
+
+		createdReceipt = Instance.new("NumberValue")
+
+		createdReceipt.Name = receiptName
+		createdReceipt.Value = os.time()
+		createdReceipt.Parent = receipts
+
+		--// Save pets + receipt together
+
+		local saved, saveError = savePlayerUnlocked(player)
+
+		if not saved then
+
+			warn(
+				"DONATE EGG SAVE FAILED:",
+				player.Name,
+				purchaseId,
+				saveError
+			)
+
+			return false, "SAVE_FAILED"
+		end
+
+		return true, "PURCHASE_GRANTED", results
+	end)
+
+	--// Rollback on failure
+
+	if not ok or not granted then
+
+		for _, petFolder in ipairs(createdPets) do
+
+			if petFolder.Parent then
+				petFolder:Destroy()
+			end
+		end
+
+		if createdReceipt and createdReceipt.Parent then
+			createdReceipt:Destroy()
+		end
+
+		if countersUpdated then
+			eggHatched.Value -= amount
+			eggOpened.Value -= amount
+		end
+	end
+
+	unlockPlayerSave(player)
+
+	if not ok then
+
+		warn(
+			"DONATE EGG GRANT ERROR:",
+			player.Name,
+			granted
+		)
+
+		return false, "PURCHASE_FAILED"
+	end
+
+	return granted, reason, results
+end
+
 local function runSavedShopPurchase(player, applyChange)
 	lockPlayerSave(player)
 	
@@ -756,6 +1155,7 @@ Players.PlayerAdded:Connect(function(player)
 	setupBoostData(player)
 	setupPurchaseReceipts(player)
 	
+	totalPlaytimeTicks[player] = os.clock()
 	player:SetAttribute("DataReady", true)
 	print("DATA READY:", player.Name)
 	playerDataLoadedEvent:Fire(player)
@@ -771,6 +1171,9 @@ Players.PlayerRemoving:Connect(function(player)
 		if lastLeaveTime then
 			lastLeaveTime.Value = os.time()
 		end
+		
+		updateTotalPlaytime(player)
+		totalPlaytimeTicks[player] = nil
 		
 		savePlayer(player)
 	end
@@ -788,6 +1191,19 @@ task.spawn(function()
 			if not refreshed and reason == "LOCK_LOST" then
 				player:SetAttribute("DataReady", false)
 				player:Kick("Ваша игровая сессия была открыта " .. "на другом сервере. Пожалуйста зайдите снова.")
+			end
+		end
+	end
+end)
+
+--// Total Playtime Update
+task.spawn(function()
+	while true do
+		task.wait(1)
+
+		for _, player in ipairs(Players:GetPlayers()) do
+			if player:GetAttribute("DataReady") == true then
+				updateTotalPlaytime(player)
 			end
 		end
 	end
@@ -816,7 +1232,11 @@ game:BindToClose(function()
 			if lastLeaveTime then
 				lastLeaveTime.Value = os.time()
 			end
-			
+
+			--// Final Total Playtime Update
+			updateTotalPlaytime(player)
+			totalPlaytimeTicks[player] = nil
+
 			savePlayer(player)
 		end
 		releaseSessionLock(player)
