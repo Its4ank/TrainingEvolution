@@ -15,6 +15,7 @@ local PetServiceModule = require(game.ServerScriptService.Modules.PetServiceModu
 local PetModule = require(game.ReplicatedStorage.Modules.PetModule)
 local ShopModule = require(game.ReplicatedStorage.Modules.ShopModule)
 local EggModule = require(game.ReplicatedStorage.Modules.EggModule)
+local StatsModule = require(game.ReplicatedStorage.Modules.StatsModule)
 
 local trainerEvent = ReplicatedStorage:WaitForChild("TrainerEvent")
 local playerDataLoadedEvent = trainerEvent:WaitForChild("PlayerDataLoadedEvent")
@@ -279,12 +280,10 @@ local saveSkinChoiceFunction =
 	ServerScriptService:WaitForChild("SaveSkinChoiceFunction")
 
 
+local SkinsModule = require(game.ReplicatedStorage.Modules.SkinsModule)
 local function isValidSkinChoice(choice)
-
-	return choice == "Boy" or choice == "Girl"
-
+	return SkinsModule.IsValidChoice(choice)
 end
-
 
 saveSkinChoiceFunction.OnInvoke = function(player, choice)
 	if typeof(player) ~= "Instance"
@@ -1178,14 +1177,22 @@ Players.PlayerAdded:Connect(function(player)
 	setupBoostData(player)
 	setupPurchaseReceipts(player)
 	
+	--// Start Stats Tracking
+	StatsModule.StartTracking(player)
+
+	--// Start Total Playtime
 	totalPlaytimeTicks[player] = os.clock()
+
 	player:SetAttribute("DataReady", true)
+	
 	print("DATA READY:", player.Name)
 	playerDataLoadedEvent:Fire(player)
 end)
 
 Players.PlayerRemoving:Connect(function(player)
 	if player:GetAttribute("DataReady") == true then
+		
+		StatsModule.StopTracking(player)
 		BoostModule.RemovePlayer(player)
 		
 		local eggData = player:FindFirstChild("EggData")
@@ -1247,6 +1254,8 @@ end)
 game:BindToClose(function()
 	for _, player in ipairs(Players:GetPlayers()) do
 		if player:GetAttribute("DataReady") == true then
+			
+			StatsModule.StopTracking(player)
 			BoostModule.RemovePlayer(player)
 			
 			local eggData = player:FindFirstChild("EggData")
