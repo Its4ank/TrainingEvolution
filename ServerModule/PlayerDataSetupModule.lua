@@ -32,12 +32,28 @@ function PlayerDataSetupModule.setup(player)
 	--// leaderstats
 	local leaderstats = getOrCreateFolder(player, "leaderstats")
 	
-	getOrCreateValue(leaderstats, "StringValue", "Top", "-")
-	getOrCreateValue(leaderstats, "IntValue", "Energy", 0)
-	getOrCreateValue(leaderstats, "IntValue", "Rebirth", 0)
+	local top = getOrCreateValue(leaderstats, "StringValue", "Top", "-")
+	local superRebirth = getOrCreateValue(leaderstats, "StringValue", "Super\nRebirth", "Noob")
+	local rebirth = getOrCreateValue(leaderstats, "IntValue", "Rebirth", 0)
+	local energy = getOrCreateValue(leaderstats, "IntValue", "Energy", 0)
+
+	for index, stat in ipairs({top, superRebirth, rebirth, energy}) do
+		getOrCreateValue(stat, "NumberValue", "Priority", 5 - index).Value = 5 - index
+		getOrCreateValue(stat, "BoolValue", "IsPrimary", index == 1).Value = (index == 1)
+	end
 	
 	--// PlayerData
 	local playerData = getOrCreateFolder(player, "PlayerData")
+	
+	local raceRecord = getOrCreateValue(playerData, "IntValue", "RaceRecord", 0)
+	local oldRaceRecord = leaderstats:FindFirstChild("RaceRecord")
+
+	if oldRaceRecord then
+		raceRecord.Value = math.max(raceRecord.Value, oldRaceRecord.Value)
+		oldRaceRecord:Destroy()
+	end
+
+	getOrCreateValue(playerData, "IntValue", "SuperRebirthCount", 0)
 	
 	getOrCreateValue(playerData, "StringValue", "SkinChoice", "")
 	
