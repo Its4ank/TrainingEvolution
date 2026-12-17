@@ -20,7 +20,7 @@ local function define(id, name, choice, tier, boosts)
 		Location = "StoneAge1",
 		Choice = choice,
 		Tier = tier,
-		Rarity = tier == 1 and "Common" or "Rare",
+		Rarity = tier == 1 and "Common" or "Uncommon",
 		RequiredSuperRebirths = tier - 1,
 		Boosts = table.freeze(boosts),
 	})
@@ -44,7 +44,13 @@ local ByChoice = table.freeze({
 	Boy = table.freeze({"StoneAgeBoy", "StoneAgeHunter"}),
 	Girl = table.freeze({"StoneAgeGirl", "StoneAgeHunterss"}),
 })
-local NeutralBoosts = table.freeze({Energy = 1, XP = 1, Acceleration = 1, RacePower = 1})
+
+local NeutralBoosts = table.freeze({
+	Energy = 1,
+	Rebirth = 1,
+	Acceleration = 1,
+	RacePower = 1
+})
 
 function SkinsModule.IsValidChoice(choice)
 	return type(choice) == "string" and ByChoice[choice] ~= nil
@@ -161,7 +167,8 @@ function SkinsModule.CreatePreview(viewport, skinId, options)
 		local distance = radius / math.sin(math.min(vertical, horizontal)) * (options.CameraDistance or 1.10)
 		local target = center + Vector3.new(0, options.CameraYOffset or 0, 0)
 
-		camera.CFrame = CFrame.lookAt(
+		--// Base Camera Position
+		local baseCamera = CFrame.lookAt(
 			target + Vector3.new(
 				math.sin(rotation) * distance,
 				0,
@@ -169,6 +176,17 @@ function SkinsModule.CreatePreview(viewport, skinId, options)
 			),
 			target
 		)
+
+		--// Screen Position Offsets
+		local offsetX = options.ScreenOffsetX or 0
+		local offsetY = options.ScreenOffsetY or 0
+
+		local screenOffset =
+			-baseCamera.RightVector * offsetX
+		-baseCamera.UpVector * offsetY
+
+		--// Final Camera Position
+		camera.CFrame = baseCamera + screenOffset
 	end
 	table.insert(connections, viewport.InputBegan:Connect(function(input)
 		if dragInput or not IsVisible() then return end
