@@ -53,10 +53,20 @@ if not grantSRPotionPurchaseFunction then
 	grantSRPotionPurchaseFunction.Parent = ServerScriptService
 end
 
-local sessionLockMap = MemoryStoreService:GetSortedMap("TrainingEvolution_SessionLocks_v1")
+local SRResetConfig = require(
+	ReplicatedStorage.Modules.SuperRebirthModule
+)
+
+local srStudioSuffix = SRResetConfig.GetStudioSaveSuffix()
+
+local sessionLockMap = MemoryStoreService:GetSortedMap(
+	"TrainingEvolution_SessionLocks_v1" .. srStudioSuffix
+)
+
 local SERVER_ID = game.JobId
 
-local DATA_STORE_NAME = "TrainingEvolution_Data_v1"
+local DATA_STORE_NAME = "TrainingEvolution_Data_v2" .. srStudioSuffix
+
 local dataStore = DataStoreService:GetDataStore(DATA_STORE_NAME)
 
 local totalPlaytimeTicks = {}
@@ -271,6 +281,50 @@ local function savePlayer(player)
 	
 	return success, err
 end
+
+-- Super Rebirth Save System
+
+local srCommit = ServerScriptService:FindFirstChild(
+	"CommitSuperRebirthFunction"
+)
+
+if not srCommit then
+	srCommit = Instance.new("BindableFunction")
+	srCommit.Name = "CommitSuperRebirthFunction"
+end
+
+assert(
+	srCommit:IsA("BindableFunction"),
+	"CommitSuperRebirthFunction has wrong class"
+)
+
+srCommit.OnInvoke = function(player, expectedCount)
+	if SRResetConfig.GetTestMode() == 2
+		and srStudioSuffix == "" then
+
+		return false, "TEST_SAVE_SLOT_REQUIRED"
+	end
+
+	lockPlayerSave(player)
+
+	local ok, accepted, reason = pcall(
+		SRResetConfig.CommitReset,
+		player,
+		expectedCount,
+		savePlayerUnlocked
+	)
+
+	unlockPlayerSave(player)
+
+	if not ok then
+		warn("[SuperRebirth] Commit error:", accepted)
+		return false, "SERVER_ERROR"
+	end
+
+	return accepted, reason
+end
+
+srCommit.Parent = ServerScriptService
 
 --==================================================
 -- PERMANENT SKIN SELECTION
@@ -1179,6 +1233,11 @@ Players.PlayerAdded:Connect(function(player)
 	
 	--// Start Stats Tracking
 	StatsModule.StartTracking(player)
+	
+	local tag = require(ReplicatedStorage.Modules.TagModule)
+
+	tag.SetupPlayer(player)
+	SRResetConfig.MigratePlayer(player)
 
 	--// Start Total Playtime
 	totalPlaytimeTicks[player] = os.clock()
