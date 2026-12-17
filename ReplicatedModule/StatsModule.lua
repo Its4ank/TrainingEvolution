@@ -1,3 +1,4 @@
+local SR = require(game:GetService("ReplicatedStorage"):WaitForChild("Modules"):WaitForChild("SuperRebirthModule"))
 -- StatsModule v1.0
 -- Shared read-only statistics + server-authoritative record/playtime tracking.
 -- Require from ReplicatedStorage.Modules. Only DataSaveServer calls StartTracking/StopTracking.
@@ -13,6 +14,7 @@ local TrainerModule = require(Modules:WaitForChild("TrainerModule"))
 local TrailModule = require(Modules:WaitForChild("TrailModule"))
 local TransportModule = require(Modules:WaitForChild("TransportModule"))
 local EggModule = require(Modules:WaitForChild("EggModule"))
+local SkinsModule = require(Modules:WaitForChild("SkinsModule"))
 
 local StatsModule = {}
 
@@ -20,20 +22,26 @@ local RECONNECT_GRACE_SECONDS = 10 * 60
 
 -- Fill in the five image IDs when they are ready.
 StatsModule.SkinRarityIcons = {
-	Common = "",
-	Uncommon = "",
-	Rare = "",
-	Epic = "",
-	Legendary = "",
+	Common = "rbxassetid://108136359401754",
+	Uncommon = "rbxassetid://107571407949760",
+	Rare = "rbxassetid://137180138258013",
+	Epic = "rbxassetid://137109281653558",
+	Legendary = "rbxassetid://121400003852243",
+}
+
+--==================================================
+-- STATS SKIN SELECTION ICONS
+--==================================================
+StatsModule.SkinSelectionIcons = {
+	StoneAgeBoy = "rbxassetid://84098284732129",
+	StoneAgeGirl = "rbxassetid://75582115000320",
+	
+	StoneAgeHunter = "rbxassetid://112662146251242",
+	StoneAgeHunterss = "rbxassetid://84385686929872",
 }
 
 -- Temporary PREVIEW-ONLY entries. Not a source of skin ownership or boost data.
 -- Real skin unlocks, equipment and boosts belong to SkinsModule / SkinsServer.
-StatsModule.SkinPlaceholders = {
-	[1] = { Name = "Base Skin (placeholder)", Rarity = "Unknown" },
-	[2] = { Name = "Super Rebirth Skin (placeholder)", Rarity = "Unknown" },
-}
-
 local resourceLocations = {
 	Distance = { "Resources", "Distance" },
 	EggHatched = { "PlayerData", "EggHatched" },
@@ -56,6 +64,9 @@ local maxNames = {
 	XP = "MaxXP",
 }
 
+-- Separate location records are maintained by the same Stats tracker.
+-- They are reset by TagModule.OnSuperRebirth; the lifetime maxima stay intact.
+local tagLocationNames = { Energy = "TagMaxEnergy", Money = "TagMaxMoney", Distance = "TagMaxDistance" }
 local activeSessions = {}
 
 local function getValueObject(parent, path)
@@ -102,6 +113,9 @@ local function ensureHistory(player)
 	end
 	for _, maxName in pairs(maxNames) do
 		ensureNumber(history, maxName)
+	end
+	for _, name in pairs(tagLocationNames) do
+		ensureNumber(history, name)
 	end
 	ensureNumber(history, "SessionPlaytime")
 	ensureNumber(history, "LastSessionLeave")
@@ -222,24 +236,60 @@ function StatsModule.GetBoostStats(player, boosterSnapshot)
 
 	local pets = ShopModule.GetEquippedPetBonuses(player)
 	local xp = RebirthModule.GetXpMultiplier(player) * TrainerModule.getRaceXPMultiplier(player)
-	local rebirth = ShopModule.GetRebirthAward(player, 1)
+	local rebirth = ShopModule.GetRebirthMultiplier(player)
 
 	return {
-		Acc = acceleration,
-		Energy = energy,
-		Gem = gems,
-		Luck = luck,
-		Money = money,
+		Acc = acceleration * SR.GetStatMultiplier(player,"Acceleration"),
+		Energy = energy * SR.GetStatMultiplier(player,"Energy"),
+		Gem = gems * SR.GetMultiplier(player),
+		Luck = luck * SR.GetMultiplier(player),
+		Money = money * SR.GetMultiplier(player),
 		Pet = pets,
-		Power = powerAfterSpeed,
+		Power = powerAfterSpeed * SR.GetStatMultiplier(player,"RacePower"),
 		PowerEnergy = powerEnergy,
 		Rebirth = rebirth,
-		XP = xp,
+		XP = xp * SR.GetMultiplier(player),
 	}
 end
 
-function StatsModule.GetPlaceholderSkin(index)
-	return StatsModule.SkinPlaceholders[index]
+--// Skin Statistics
+function StatsModule.GetSkinView(player, tier)
+
+	local playerData = player:FindFirstChild("PlayerData")
+	if not playerData then return nil end
+
+	local choiceValue = playerData:FindFirstChild("SkinChoice")
+	if not choiceValue then return nil end
+
+	local choice = choiceValue.Value
+
+	local skin = SkinsModule.GetSkinForChoice(choice, tier)
+	if not skin then return nil end
+
+	local srValue = playerData:FindFirstChild("SuperRebirthCount")
+	local srCount = srValue and srValue.Value or 0
+
+	return {
+		Id = skin.Id,
+		Name = skin.Name,
+		Rarity = skin.Rarity,
+
+		--// Stats uses its OWN rarity icons
+		RarityIcon = StatsModule.SkinRarityIcons[skin.Rarity] or "",
+
+		Boosts = {
+			Energy = skin.Boosts.Energy,
+			Rebirth = skin.Boosts.Rebirth,
+			Acceleration = skin.Boosts.Acceleration,
+			RacePower = skin.Boosts.RacePower,
+		},
+
+		Unlocked = SkinsModule.IsUnlocked(
+			skin.Id,
+			choice,
+			srCount
+		),
+	}
 end
 
 -- Only call these methods from an existing SERVER script (DataSaveServer).
@@ -258,10 +308,12 @@ function StatsModule.StartTracking(player)
 	for key, path in pairs(resourceLocations) do
 		local source = getValueObject(player, path)
 		local highest = history:FindFirstChild(maxNames[key])
+		local locationHighest = tagLocationNames[key] and history:FindFirstChild(tagLocationNames[key])
 		if source and highest then
 			local function updateMax()
 				local value = tonumber(source.Value) or 0
 				if value > highest.Value then highest.Value = value end
+				if locationHighest and value > locationHighest.Value then locationHighest.Value = value end
 			end
 			updateMax()
 			table.insert(connections, source:GetPropertyChangedSignal("Value"):Connect(updateMax))
