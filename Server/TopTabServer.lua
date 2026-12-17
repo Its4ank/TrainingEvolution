@@ -1,63 +1,20 @@
-local function updateTopRanks()
-	local rankedGroups = {}
-	
-	for _, player in pairs(game.Players:GetPlayers()) do
-		local leaderstats = player:FindFirstChild("leaderstats")
-		if leaderstats then
-			local rebirth = leaderstats:FindFirstChild("Rebirth")
-			local top = leaderstats:FindFirstChild("Top")
-			
-			if rebirth and top then
-				local rebirthValue = rebirth.Value
-				
-				if not rankedGroups[rebirthValue] then
-					rankedGroups[rebirthValue] = {}
-				end
-				
-				table.insert(rankedGroups[rebirthValue], player)
-			end
-		end
-	end
-	
-	local rebirthValues = {}
-	
-	for rebirthValue, _ in pairs(rankedGroups) do
-		table.insert(rebirthValues, rebirthValue)
-	end
-	
-	table.sort(rebirthValues, function(a, b)
-		return a > b
-	end)
-	
-	for _, player in ipairs(game.Players:GetPlayers()) do
-		local leaderstats = player:FindFirstChild("leaderstats")
-		local top = leaderstats and leaderstats:FindFirstChild("Top")
+local Players=game:GetService("Players")
+local SR=require(game.ReplicatedStorage.Modules.SuperRebirthModule)
+local function update()
+	local ranked={}
+	for _,p in ipairs(Players:GetPlayers()) do
+		local v=SR.GetRankData(p)
+		local top=SR.Find(p,{"leaderstats","Top"})
 		if top then
-			top.Value = "-"
+			if v then v.Top=top; table.insert(ranked,v) else top.Value="-" end
 		end
 	end
-	
-	for place, rebirthValue in ipairs(rebirthValues) do 
-		if place > 3 then
-			break
-		end
-		
-		for _, player in ipairs(rankedGroups[rebirthValue]) do
-			local leaderstats = player:FindFirstChild("leaderstats")
-			local top = leaderstats and leaderstats:FindFirstChild("Top")
-			
-			if top then
-				top.Value = "#" .. place
-			end
-		end
+	table.sort(ranked,SR.CompareRank)
+	local rank,previous=0,nil
+	for _,v in ipairs(ranked) do
+		if not previous or v.SR~=previous.SR or v.R~=previous.R or v.E~=previous.E then rank+=1 end
+		v.Top.Value=rank<=3 and "#"..rank or "-"
+		previous=v
 	end
 end
-
-task.spawn(function()
-	while true do
-		task.wait(2)
-		updateTopRanks()
-	end
-end)
-
-print("TabServer loaded")
+while true do update(); task.wait(2) end
