@@ -4,6 +4,14 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local SkinsModule = {}
 
+SkinsModule.RarityIcons = table.freeze({
+	Common = "rbxassetid://112854480991684",
+	Uncommon = "rbxassetid://73311186030115",
+	Rare = "rbxassetid://126078843802009",
+	Epic = "rbxassetid://122769452744485",
+	Legendary = "rbxassetid://120782025251828",
+})
+
 local function define(id, name, choice, tier, boosts)
 	return table.freeze({
 		Id = id,
@@ -12,6 +20,7 @@ local function define(id, name, choice, tier, boosts)
 		Location = "StoneAge1",
 		Choice = choice,
 		Tier = tier,
+		Rarity = tier == 1 and "Common" or "Rare",
 		RequiredSuperRebirths = tier - 1,
 		Boosts = table.freeze(boosts),
 	})
@@ -19,16 +28,16 @@ end
 
 SkinsModule.Skins = table.freeze({
 	StoneAgeBoy = define("StoneAgeBoy", "Boy", "Boy", 1, {
-		Energy = 1, XP = 1, Acceleration = 1, RacePower = 1,
+		Energy = 1, Rebirth = 1, Acceleration = 1, RacePower = 1,
 	}),
 	StoneAgeGirl = define("StoneAgeGirl", "Girl", "Girl", 1, {
-		Energy = 1, XP = 1, Acceleration = 1, RacePower = 1,
+		Energy = 1, Rebirth = 1, Acceleration = 1, RacePower = 1,
 	}),
 	StoneAgeHunter = define("StoneAgeHunter", "Hunter", "Boy", 2, {
-		Energy = 1.25, XP = 1.25, Acceleration = 1.25, RacePower = 1.25,
+		Energy = 1.25, Rebirth = 1.25, Acceleration = 1.25, RacePower = 1.25,
 	}),
 	StoneAgeHunterss = define("StoneAgeHunterss", "Huntress", "Girl", 2, {
-		Energy = 1.25, XP = 1.25, Acceleration = 1.25, RacePower = 1.25,
+		Energy = 1.25, Rebirth = 1.25, Acceleration = 1.25, RacePower = 1.25,
 	}),
 })
 local ByChoice = table.freeze({
@@ -150,7 +159,16 @@ function SkinsModule.CreatePreview(viewport, skinId, options)
 		local vertical = math.rad(camera.FieldOfView / 2)
 		local horizontal = math.atan(math.tan(vertical) * aspect)
 		local distance = radius / math.sin(math.min(vertical, horizontal)) * (options.CameraDistance or 1.10)
-		camera.CFrame = CFrame.lookAt(center + Vector3.new(math.sin(rotation) * distance, 0, math.cos(rotation) * distance), center)
+		local target = center + Vector3.new(0, options.CameraYOffset or 0, 0)
+
+		camera.CFrame = CFrame.lookAt(
+			target + Vector3.new(
+				math.sin(rotation) * distance,
+				0,
+				math.cos(rotation) * distance
+			),
+			target
+		)
 	end
 	table.insert(connections, viewport.InputBegan:Connect(function(input)
 		if dragInput or not IsVisible() then return end
