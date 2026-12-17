@@ -13,6 +13,29 @@ local ClientDataModule = require(modules:WaitForChild("ClientDataModule"))
 local FormatModule = require(modules:WaitForChild("FormatModule"))
 local MenuManager = require(modules:WaitForChild("MenuManager"))
 local StatsModule = require(modules:WaitForChild("StatsModule"))
+local SkinsModule = require(modules:WaitForChild("SkinsModule"))
+
+--==================================================
+-- STATS SKIN VIEWPORT SETTINGS
+--==================================================
+
+local SkinViewportSettings = {
+
+	-- Zoom: меньше = ближе, больше = дальше
+	Zoom = 0.75,
+
+	-- Horizontal: положительное = вправо
+	-- отрицательное = влево
+	Horizontal = 0,
+
+	-- Vertical: положительное = вверх
+	-- отрицательное = вниз
+	Vertical = 0.1,
+
+	-- Camera Field Of View
+	FOV = 35,
+
+}
 
 ClientDataModule.WaitUntilReady(player)
 MenuManager.init(raceGui)
@@ -38,7 +61,7 @@ local skinNameLabel = menu:WaitForChild("StatSkinCurName")
 local skinAccLabel = menu:WaitForChild("StatSkinAccLabel")
 local skinEnergyLabel = menu:WaitForChild("StatSkinEnergyLabel")
 local skinPowerLabel = menu:WaitForChild("StatSkinRacePowerLabel")
-local skinXPLabel = menu:WaitForChild("StatSkinXpLabel")
+local skinRebirthLabel = menu:WaitForChild("StatSkinRebirthLabel")
 
 local currentScroll = menu:WaitForChild("CurStatScroll")
 local totalsScroll = menu:WaitForChild("TotStatScroll")
@@ -98,19 +121,163 @@ local function fmtMultiplier(value)
 	return "x" .. fmt(value or 1)
 end
 
+--// Skin Preview
+local previewViewport = skinViewport
+
+if not previewViewport:IsA("ViewportFrame") then
+	previewViewport =
+		skinViewport:FindFirstChildWhichIsA("ViewportFrame", true)
+end
+
+local previewCleanup = nil
+local previewSkinId = nil
+
+local function clearSkinPreview()
+
+	if previewCleanup then
+		previewCleanup()
+		previewCleanup = nil
+	end
+
+	previewSkinId = nil
+end
+
+
+--// Selected Skin Information
 local function updateSelectedSkin()
-	local data = StatsModule.GetPlaceholderSkin(selectedSkin)
-	if not data then return end
+
+	local data = StatsModule.GetSkinView(player, selectedSkin)
+
+	if not data then
+
+		skinNameLabel.Text = "Select Skin"
+		skinRarityLabel.Text = "--"
+		skinRarityIcon.Image = ""
+
+		skinAccLabel.Text = "--"
+		skinEnergyLabel.Text = "--"
+		skinPowerLabel.Text = "--"
+		skinRebirthLabel.Text = "--"
+
+		clearSkinPreview()
+
+		return
+	end
+
+	--// Skin Information
 	skinNameLabel.Text = data.Name
 	skinRarityLabel.Text = data.Rarity
-	skinRarityIcon.Image = StatsModule.SkinRarityIcons[data.Rarity] or ""
-	skinAccLabel.Text = "--"
-	skinEnergyLabel.Text = "--"
-	skinPowerLabel.Text = "--"
-	skinXPLabel.Text = "--"
 
-	-- Deliberately do not put a fake model in StatSkinViewport or send an equip request.
-	-- This selection is a placeholder until SkinsModule / SkinsServer are available.
+	--// Stats-specific rarity icon
+	skinRarityIcon.Image = data.RarityIcon
+
+	--// Skin Boosts
+	local boosts = data.Boosts
+
+	skinAccLabel.Text =
+		fmtMultiplier(boosts.Acceleration)
+
+	skinEnergyLabel.Text =
+		fmtMultiplier(boosts.Energy)
+
+	skinPowerLabel.Text =
+		fmtMultiplier(boosts.RacePower)
+
+	skinRebirthLabel.Text =
+		fmtMultiplier(boosts.Rebirth)
+
+	--// Model Preview
+	if not previewViewport then
+		warn("[StatsUI] Skin ViewportFrame missing")
+		return
+	end
+
+	if not host.Visible then return end
+
+	if previewSkinId == data.Id then return end
+
+	clearSkinPreview()
+
+	local success, cleanup = pcall(function()
+
+		return SkinsModule.CreatePreview(
+			previewViewport,
+			data.Id,
+			{
+				CameraDistance = SkinViewportSettings.Zoom,
+
+				CameraFOV = SkinViewportSettings.FOV,
+
+				ScreenOffsetX = SkinViewportSettings.Horizontal,
+
+				ScreenOffsetY = SkinViewportSettings.Vertical,
+
+				IsVisible = function()
+					return host.Visible
+						and menu.Visible
+						and previewViewport.Visible
+				end,
+			}
+		)
+
+	end)
+
+	if success then
+
+		previewCleanup = cleanup
+		previewSkinId = data.Id
+
+	else
+
+		warn(
+			"[StatsUI] Failed to load skin:",
+			data.Id,
+			cleanup
+		)
+
+	end
+end
+
+--==================================================
+-- SKIN SELECTION BUTTONS
+--==================================================
+
+local function updateSkinButtons()
+
+	for tier, button in ipairs(skinButtons) do
+
+		--// Get Skin Information
+		local skin = StatsModule.GetSkinView(player, tier)
+
+		--// Button Objects
+		local skinIcon = button:WaitForChild("SkinCurIcon")
+		local skinName = button:WaitForChild("SkinCurName")
+
+		if skin then
+
+			--// Skin Icon
+			skinIcon.Image =
+				StatsModule.SkinSelectionIcons[skin.Id] or ""
+
+			--// Skin Name
+			skinName.Text = skin.Name
+
+		else
+
+			skinIcon.Image = ""
+			skinName.Text = "???"
+
+		end
+	end
+end
+
+
+--// Refresh Skin Interface
+local function refreshSkinUI()
+
+	updateSkinButtons()
+	updateSelectedSkin()
+
 end
 
 for index, button in ipairs(skinButtons) do
@@ -120,11 +287,34 @@ for index, button in ipairs(skinButtons) do
 	end)
 end
 
--- The actual viewport will be handled when the Skins system is connected.
--- Keep the existing ViewportFrame and its Studio decorations untouched.
-if not skinViewport:IsA("ViewportFrame") then
-	warn("[StatsMenuUI] StatSkinViewport should be a ViewportFrame")
+--==================================================
+-- SKIN DATA UPDATES
+--==================================================
+
+local playerData = player:WaitForChild("PlayerData")
+
+for _, valueName in ipairs({
+	"SkinChoice",
+	"SuperRebirthCount",
+	"EquippedSkin",
+	}) do
+
+	local value = playerData:FindFirstChild(valueName)
+
+	if value and value:IsA("ValueBase") then
+
+		value:GetPropertyChangedSignal("Value"):Connect(
+			refreshSkinUI
+		)
+
+	end
 end
+
+player:GetAttributeChangedSignal("SkinModel"):Connect(
+	refreshSkinUI
+)
+
+player:GetAttributeChangedSignal("SkinModel"):Connect(updateSelectedSkin)
 
 local function refresh()
 	if not host.Visible then return end
@@ -226,7 +416,17 @@ boostEvent.OnClientEvent:Connect(function(snapshot)
 end)
 
 host:GetPropertyChangedSignal("Visible"):Connect(function()
-	if host.Visible then refresh() end
+
+	if host.Visible then
+
+		refreshSkinUI()
+		refresh()
+
+	else
+
+		clearSkinPreview()
+
+	end
 end)
 
 statsOpen.Activated:Connect(function()
@@ -256,12 +456,14 @@ end
 connectOptionalButton(guiFolder, { "StatsOpenButton", "StatOpenButton" }, function()
 	MenuManager.toggleBlur("Stats")
 end)
+
 connectOptionalButton(host, { "StatsCloseButton", "StatCloseButton", "CloseStatsButton" }, function()
 	MenuManager.close("Stats")
 end)
 
 -- StatBlur is reserved for modal overlays inside Stats, like TagMenu.
 if blur:IsA("GuiObject") then blur.Visible = false end
-updateSelectedSkin()
+
+refreshSkinUI()
 
 print("[StatsMenuUI] 1.4 initialized")
